@@ -72,6 +72,7 @@ CREATE TABLE livros (
     qr_id          VARCHAR(255) UNIQUE DEFAULT NULL,
     exemplares_ids JSONB        DEFAULT '[]'::jsonb,
     exemplares_meta JSONB       DEFAULT '[]'::jsonb,
+    deleted_at     TIMESTAMP    DEFAULT NULL,
     criado_em      TIMESTAMP    DEFAULT NOW()
 );
 CREATE INDEX idx_livros_isbn    ON livros (isbn)     WHERE isbn <> '';

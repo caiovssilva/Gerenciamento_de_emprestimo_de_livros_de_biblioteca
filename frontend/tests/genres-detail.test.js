@@ -30,7 +30,7 @@ const context = {
   Utils: {
     el: getElement,
     bookCoverUrl: (book, size = 'M') => {
-      const isbn = String(book?.isbn || '').replace(/\D/g, '');
+      const isbn = String(book?.isbn || '').replace(/[^0-9Xx]/g, '').toUpperCase();
       return isbn ? `https://library.test/api/books/cover-image/${isbn}?size=${size}` : '';
     },
     fmtDate: () => '01/01/2026',

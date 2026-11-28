@@ -22,6 +22,11 @@ const book = {
   exemplares: 1,
 };
 const context = {
+  API_BASE: 'https://library.test/api',
+  document: {
+    addEventListener: () => {},
+    getElementById: getElement,
+  },
   Utils: {
     el: getElement,
     paginate: (_books, { page }) => ({ items: [book], page }),
@@ -39,6 +44,14 @@ const context = {
 };
 
 vm.createContext(context);
+vm.runInContext(
+  fs.readFileSync(path.join(__dirname, '../assets/js/utils.js'), 'utf8'),
+  context,
+);
+assert.match(
+  vm.runInContext("Utils.bookCoverUrl({ isbn: '0-306-40615-x' })", context),
+  /cover-image\/030640615X$/,
+);
 vm.runInContext(
   fs.readFileSync(path.join(__dirname, '../assets/js/pages/books.js'), 'utf8'),
   context,

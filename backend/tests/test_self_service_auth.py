@@ -64,7 +64,7 @@ class FakeClient:
 
 def test_self_service_history_is_bound_to_authenticated_student(monkeypatch):
     data = {
-        "livros": [{"id": "book-1", "titulo": "Livro do aluno"}],
+        "livros": [{"id": "book-1", "titulo": "Livro do aluno", "isbn": "9788532511010"}],
         "alunos": [
             {"id": "student-1", "nome": "Ana", "carteirinha": "CARD-1", "turma": "A"},
             {"id": "student-2", "nome": "Bia", "carteirinha": "CARD-2", "turma": "B"},
@@ -102,6 +102,7 @@ def test_self_service_history_is_bound_to_authenticated_student(monkeypatch):
     assert payload["student"]["card"] == "CARD-1"
     assert len(payload["history"]) == 1
     assert payload["history"][0]["loan_date"] == "2026-01-01"
+    assert payload["history"][0]["book_isbn"] == "9788532511010"
     assert forbidden.status_code == 403
 
 

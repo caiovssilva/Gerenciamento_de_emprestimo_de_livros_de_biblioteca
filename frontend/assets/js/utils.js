@@ -61,7 +61,7 @@ const Utils = {
   },
 
   bookCoverUrl(book, size = "M") {
-    const isbn = String(book?.isbn || "").replace(/\D/g, "");
+    const isbn = String(book?.isbn || "").replace(/[^0-9Xx]/g, "").toUpperCase();
     if (!isbn || !["S", "M", "L"].includes(size)) return "";
     return `${API_BASE}/books/cover-image/${encodeURIComponent(isbn)}`;
   },

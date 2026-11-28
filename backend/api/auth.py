@@ -377,7 +377,7 @@ def self_service_history():
             ]
 
         try:
-            books = sb_exec(sb.table("livros").select("id,titulo,autor"))
+            books = sb_exec(sb.table("livros").select("id,titulo,autor,isbn"))
         except Exception:
             books = read_json(DATA_DIR / "livros.json")
         books_by_id = {str(book.get("id")): book for book in books}
@@ -390,6 +390,7 @@ def self_service_history():
                 "book_id": loan.get("livro_id"),
                 "book_title": book.get("titulo") or book.get("title") or "Livro não encontrado",
                 "book_author": book.get("autor") or book.get("author") or "",
+                "book_isbn": book.get("isbn") or "",
                 "exemplar": loan.get("exemplar"),
                 "exemplar_id": loan.get("exemplar_id"),
                 "loan_date": loan.get("data_emprestimo"),

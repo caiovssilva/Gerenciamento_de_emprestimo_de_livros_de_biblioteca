@@ -158,6 +158,11 @@ no SQL Editor antes de atualizar o backend. Na primeira leitura, as opções do
 arquivo legado `backend/data/self_service_settings.json` são importadas para a
 tabela compartilhada.
 
+Para arquivar livros sem apagar seu histórico de empréstimos, em bancos já
+existentes execute
+[`database_migrations/002_livros_soft_delete.sql`](../database_migrations/002_livros_soft_delete.sql)
+no SQL Editor antes de atualizar o backend.
+
 ---
 
 ## Login

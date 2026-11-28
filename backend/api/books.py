@@ -920,6 +920,7 @@ def list_books():
     except Exception:
         books = read_json(BOOKS_FILE)
 
+    books = [book for book in books if not book.get("deleted_at")]
     if q:
         books = [b for b in books if q in (b.get("titulo","")).lower() or
                  q in (b.get("autor","")).lower() or q in (b.get("isbn","")).lower()]
@@ -1006,6 +1007,7 @@ def get_book(book_id):
     except Exception as exc:
         logger.warning("Falha ao consultar livro %s no Supabase: %s", book_id, exc)
         return jsonify({"error": "Não foi possível consultar o livro no banco agora. Tente novamente."}), 503
+    rows = [book for book in rows if not book.get("deleted_at")]
     if not rows: return jsonify({"error": "Livro não encontrado"}), 404
     b = rows[0]; g = b.pop("generos", None) or {}
     b["genero_nome"] = g.get("nome",""); b["genero_cor"] = g.get("cor",""); b["genero_icone"] = g.get("icone","")
@@ -1129,24 +1131,47 @@ def _prepare_copy_count_update(book: dict, body: dict) -> dict:
 
 @books_bp.route("/<book_id>", methods=["DELETE"])
 def delete_book(book_id):
-    sb = get_client()
-    try: loans = sb_exec(sb.table("emprestimos").select("id", "devolvido_em").eq("livro_id",book_id))
-    except: loans = [l for l in read_json(LOAN_FILE) if l.get("livro_id")==book_id]
+    try:
+        sb = get_client()
+    except Exception as exc:
+        logger.warning("Não foi possível iniciar exclusão do livro %s: %s", book_id, exc)
+        return jsonify({"error": "Banco de dados indisponível. Não foi possível excluir o livro."}), 503
+
+    if not table_ok(sb, "livros"):
+        return jsonify({"error": "Tabela de livros indisponível. Não foi possível excluir o livro."}), 503
+
+    try:
+        book_rows = sb_exec(sb.table("livros").select("*").eq("id", book_id))
+        if not book_rows:
+            return jsonify({"error": "Livro não encontrado."}), 404
+        loans = sb_exec(sb.table("emprestimos").select("id", "devolvido_em").eq("livro_id", book_id))
+    except Exception as exc:
+        logger.warning("Não foi possível verificar livro/empréstimos para exclusão %s: %s", book_id, exc)
+        return jsonify({"error": "Não foi possível verificar o livro e seus empréstimos. Tente novamente."}), 503
+
     ativos = [loan for loan in loans if not loan.get("devolvido_em")]
     if ativos: return jsonify({"error": "Livro possui empréstimos ativos."}), 409
-    if table_ok(sb, "livros"):
+
+    if has_deleted_at(sb, "livros"):
         try:
-            if has_deleted_at(sb, "livros"):
-                sb_exec(sb.table("livros").update({"deleted_at":today_str()}).eq("id",book_id))
-            else:
-                if loans:
-                    return jsonify({"error": "Livro possui histórico de empréstimos e não pode ser excluído sem apagar o histórico."}), 409
-                sb_exec(sb.table("livros").delete().eq("id",book_id))
-            return jsonify({"success": True})
-        except: pass
+            sb_exec(sb.table("livros").update({"deleted_at": today_str()}).eq("id", book_id))
+        except Exception as exc:
+            logger.warning("Falha ao arquivar livro %s: %s", book_id, exc)
+            if is_offline_error(exc):
+                return jsonify({"error": "Banco de dados indisponível. Não foi possível excluir o livro."}), 503
+            return jsonify({"error": "Não foi possível arquivar o livro."}), 500
+        return jsonify({"success": True})
+
     if loans:
         return jsonify({"error": "Livro possui histórico de empréstimos e não pode ser excluído sem apagar o histórico."}), 409
-    books=read_json(BOOKS_FILE); write_json(BOOKS_FILE,[b for b in books if b.get("id")!=book_id])
+
+    try:
+        sb_exec(sb.table("livros").delete().eq("id", book_id))
+    except Exception as exc:
+        logger.warning("Falha ao excluir livro %s: %s", book_id, exc)
+        if is_offline_error(exc):
+            return jsonify({"error": "Banco de dados indisponível. Não foi possível excluir o livro."}), 503
+        return jsonify({"error": "Não foi possível excluir o livro."}), 500
     return jsonify({"success": True})
 
 

@@ -802,8 +802,9 @@ async function loadSelfServiceHistory() {
         isOperationAllowedForCurrentUser("allow_return")
           ? `<button class="btn btn-sm btn-success" type="button" data-self-service-action="return" data-loan-id="${escapeSelfServiceHtml(loan.loan_id)}">Devolver</button>` : "",
       ].filter(Boolean).join(" ");
+      const coverUrl = Utils.bookCoverUrl({ isbn: loan.book_isbn }, "S");
       return `<tr>
-        <td><strong>${escapeSelfServiceHtml(loan.book_title)}</strong><small>${escapeSelfServiceHtml(loan.book_author)}</small></td>
+        <td><div class="history-book-cell"><div class="history-book-cover" aria-hidden="true"><i class="ti ti-book-2"></i>${coverUrl ? `<img src="${coverUrl}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : ""}</div><div class="history-book-text"><strong>${escapeSelfServiceHtml(loan.book_title)}</strong><small>${escapeSelfServiceHtml(loan.book_author)}</small></div></div></td>
         <td>${escapeSelfServiceHtml(loan.exemplar ? `#${loan.exemplar}` : "—")}</td>
         <td>${escapeSelfServiceHtml(Utils.fmtDate(loan.loan_date))}</td>
         <td>${escapeSelfServiceHtml(Utils.fmtDate(loan.due_date))}</td>

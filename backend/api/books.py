@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from html.parser import HTMLParser
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 from openai import OpenAI, OpenAIError
@@ -464,6 +464,69 @@ def _google_books_cover_lookup(isbn: str) -> str:
     return cover_url
 
 
+def _google_books_cover_lookup_by_title(title: str, author: str = "") -> str:
+    clean_title = str(title or "").strip()[:200]
+    clean_author = str(author or "").strip()[:120]
+    if not clean_title:
+        raise LookupError("Capa não encontrada para este livro.")
+
+    query = f'intitle:"{clean_title}"'
+    if clean_author:
+        query += f' inauthor:"{clean_author}"'
+    url = "https://www.googleapis.com/books/v1/volumes?" + urlencode({
+        "q": query,
+        "maxResults": "1",
+    })
+    request_obj = Request(url, headers={"Accept": "application/json"})
+    try:
+        with _open_provider(request_obj, "Google Books") as response:
+            data = json.load(response)
+    except (ValueError, TypeError) as exc:
+        raise _ProviderError("Google Books", "A Google Books retornou uma resposta inválida.") from exc
+
+    items = data.get("items") or []
+    info = items[0].get("volumeInfo") or {} if items else {}
+    image_links = info.get("imageLinks") or {}
+    cover_url = str(image_links.get("thumbnail") or image_links.get("smallThumbnail") or "").strip()
+    parsed_url = urlsplit(cover_url)
+    host = (parsed_url.hostname or "").lower()
+    if (
+        parsed_url.scheme not in {"http", "https"}
+        or not (host == "books.google.com" or host.endswith(".googleusercontent.com"))
+        or parsed_url.username
+        or parsed_url.password
+    ):
+        raise LookupError("Capa não encontrada para este livro.")
+
+    return parsed_url._replace(scheme="https").geturl()
+
+
+def _openlibrary_cover_lookup_by_title(title: str, author: str = "") -> str:
+    params = {
+        "title": str(title or "").strip()[:200],
+        "limit": "1",
+        "fields": "cover_i",
+    }
+    clean_author = str(author or "").strip()[:120]
+    if clean_author:
+        params["author"] = clean_author
+    request_obj = Request(
+        "https://openlibrary.org/search.json?" + urlencode(params),
+        headers={"Accept": "application/json"},
+    )
+    try:
+        with _open_provider(request_obj, "Open Library") as response:
+            data = json.load(response)
+    except (ValueError, TypeError) as exc:
+        raise _ProviderError("Open Library", "A Open Library retornou uma resposta inválida.") from exc
+
+    documents = data.get("docs") or []
+    cover_id = documents[0].get("cover_i") if documents else None
+    if not isinstance(cover_id, int) or cover_id <= 0:
+        raise LookupError("Capa não encontrada para este livro.")
+    return f"https://covers.openlibrary.org/b/id/{cover_id}-L.jpg?default=false"
+
+
 def _download_book_cover(url: str, source: str) -> tuple[bytes, str]:
     request_obj = Request(
         url,
@@ -476,6 +539,7 @@ def _download_book_cover(url: str, source: str) -> tuple[bytes, str]:
             final_host == "covers.openlibrary.org"
             or final_host == "books.google.com"
             or final_host.endswith(".googleusercontent.com")
+            or final_host.endswith(".us.archive.org")
         )
         if final_url.scheme != "https" or not allowed_host:
             raise _ProviderError(source, "A fonte retornou um endereço de imagem inválido.")
@@ -947,6 +1011,41 @@ def get_book_cover(isbn):
         return jsonify({"error": "Não foi possível carregar a capa agora."}), 503
     if image is None:
         return jsonify({"error": "Capa não encontrada para este ISBN."}), 404
+
+    image_data, content_type = image
+    response = Response(image_data, mimetype=content_type)
+    response.headers["Cache-Control"] = "public, max-age=86400"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@books_bp.route("/cover-image/by-title", methods=["GET"])
+def get_book_cover_by_title():
+    title = request.args.get("title", "").strip()
+    author = request.args.get("author", "").strip()
+    if not title or len(title) > 200 or len(author) > 120:
+        return jsonify({"error": "Informe um título válido para buscar a capa."}), 400
+
+    image = None
+    provider_error = None
+    for lookup, source in (
+        (_google_books_cover_lookup_by_title, "Google Books"),
+        (_openlibrary_cover_lookup_by_title, "Open Library"),
+    ):
+        try:
+            cover_url = lookup(title, author)
+            image = _download_book_cover(cover_url, source)
+            break
+        except LookupError:
+            continue
+        except _ProviderError as exc:
+            provider_error = exc
+            logger.warning("Não foi possível obter capa por título em %s: %s", source, exc)
+
+    if image is None:
+        if provider_error:
+            return jsonify({"error": "Não foi possível carregar a capa agora."}), 503
+        return jsonify({"error": "Capa não encontrada para este livro."}), 404
 
     image_data, content_type = image
     response = Response(image_data, mimetype=content_type)

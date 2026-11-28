@@ -66,6 +66,13 @@ const Utils = {
     return `${API_BASE}/books/cover-image/${encodeURIComponent(isbn)}`;
   },
 
+  bookCoverSearchUrl(book) {
+    const title = String(book?.titulo || book?.title || "").trim();
+    if (!title) return "";
+    const author = String(book?.autor || book?.author || "").trim();
+    return `${API_BASE}/books/cover-image/by-title?title=${encodeURIComponent(title)}&author=${encodeURIComponent(author)}`;
+  },
+
   today: () => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;

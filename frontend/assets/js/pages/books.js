@@ -418,18 +418,27 @@ function showExemplares(bookId) {
     </div>`;
   }).join("");
 
-  const coverUrl = Utils.bookCoverUrl(book, "M");
+  const isbnCoverUrl = Utils.bookCoverUrl(book, "M");
+  const coverUrl = isbnCoverUrl || Utils.bookCoverSearchUrl(book);
+  const fallbackCoverUrl = isbnCoverUrl ? Utils.bookCoverSearchUrl(book) : "";
   Utils.el("exemplares-list").innerHTML = `
     <div class="exemplares-book-summary">
       <div class="exemplares-book-cover">
         <i class="ti ti-book-2" aria-hidden="true"></i>
-        ${coverUrl ? `<img src="${coverUrl}" alt="Capa do livro" decoding="async">` : ""}
+        ${coverUrl ? `<img src="${coverUrl}" alt="Capa do livro" decoding="async" data-fallback-src="${fallbackCoverUrl}">` : ""}
       </div>
       <p>${all.length} exemplar(es)</p>
     </div>
     <div class="exemplar-list">${html}</div>`;
   const cover = Utils.el("exemplares-list").querySelector(".exemplares-book-cover img");
-  if (cover) cover.addEventListener("error", () => cover.remove(), { once: true });
+  if (cover) cover.addEventListener("error", () => {
+    const fallbackUrl = cover.dataset.fallbackSrc;
+    if (fallbackUrl && cover.src !== fallbackUrl) {
+      cover.src = fallbackUrl;
+      return;
+    }
+    cover.remove();
+  });
   Utils.openModal("modal-exemplares");
 }
 

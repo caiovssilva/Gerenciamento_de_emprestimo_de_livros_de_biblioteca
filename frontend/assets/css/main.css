@@ -1615,8 +1615,8 @@ body.modal-open { overflow: hidden; }
 .exemplares-book-summary { display: grid; justify-items: center; gap: .75rem; margin: .25rem auto 1.25rem; text-align: center; }
 .exemplares-book-summary p { margin: 0; color: var(--muted); font-size: 14px; }
 .exemplares-book-cover { position: relative; width: min(200px, 52vw); aspect-ratio: 2 / 3; overflow: hidden; border-radius: 8px; color: var(--muted); background: var(--bg); box-shadow: var(--shadow); }
-.exemplares-book-cover > i { display: grid; height: 100%; place-items: center; font-size: 42px; }
-.exemplares-book-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.exemplares-book-cover > i { position: absolute; inset: 0; z-index: 0; display: grid; place-items: center; font-size: 42px; }
+.exemplares-book-cover img { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; object-fit: cover; }
 .genre-detail-book .exemplar-item { gap: .75rem; }
 .genre-detail-book .exemplar-item > div { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
 .genre-empty-state { padding: 1.5rem; text-align: center; color: var(--muted); background: var(--surface); border: 1px dashed var(--border); border-radius: var(--rl); }

@@ -739,6 +739,141 @@ def test_google_books_cover_lookup_rejects_external_image_hosts(monkeypatch):
         books._google_books_cover_lookup("9788535714432")
 
 
+def test_google_books_cover_lookup_by_title_extracts_safe_thumbnail(monkeypatch):
+    response = io.BytesIO(json.dumps({
+        "items": [{
+            "volumeInfo": {
+                "imageLinks": {
+                    "thumbnail": "http://books.google.com/books/content?id=book-cover&img=1",
+                },
+            },
+        }],
+    }).encode())
+    requests = []
+
+    def open_provider(request, source):
+        requests.append((request, source))
+        return response
+
+    monkeypatch.setattr(books, "_open_provider", open_provider)
+    result = books._google_books_cover_lookup_by_title("Livro teste", "Autora")
+
+    assert result == "https://books.google.com/books/content?id=book-cover&img=1"
+    assert "intitle%3A%22Livro+teste%22+inauthor%3A%22Autora%22" in requests[0][0].full_url
+    assert requests[0][1] == "Google Books"
+
+
+def test_google_books_cover_lookup_by_title_rejects_external_thumbnail(monkeypatch):
+    response = io.BytesIO(json.dumps({
+        "items": [{
+            "volumeInfo": {
+                "imageLinks": {"thumbnail": "https://attacker.example/image.jpg"},
+            },
+        }],
+    }).encode())
+    monkeypatch.setattr(books, "_open_provider", lambda *_args: response)
+
+    with pytest.raises(LookupError, match="Capa não encontrada"):
+        books._google_books_cover_lookup_by_title("Livro teste")
+
+
+def test_openlibrary_cover_lookup_by_title_returns_cover_id_url(monkeypatch):
+    response = io.BytesIO(json.dumps({
+        "docs": [{"cover_i": 12345}],
+    }).encode())
+    requests = []
+
+    def open_provider(request, source):
+        requests.append((request, source))
+        return response
+
+    monkeypatch.setattr(books, "_open_provider", open_provider)
+    result = books._openlibrary_cover_lookup_by_title("Livro teste", "Autora")
+
+    assert result == "https://covers.openlibrary.org/b/id/12345-L.jpg?default=false"
+    assert "title=Livro+teste" in requests[0][0].full_url
+    assert "author=Autora" in requests[0][0].full_url
+    assert requests[0][1] == "Open Library"
+
+
+def test_download_book_cover_accepts_openlibrary_archive_redirect(monkeypatch):
+    class Response:
+        headers = {"Content-Type": "image/jpeg"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def geturl(self):
+            return "https://ia601900.us.archive.org/olcovers/cover.jpg"
+
+        def read(self, _limit):
+            return b"cover-image"
+
+    monkeypatch.setattr(books, "_open_provider", lambda *_args: Response())
+    image, content_type = books._download_book_cover(
+        "https://covers.openlibrary.org/b/id/12345-L.jpg?default=false",
+        "Open Library",
+    )
+
+    assert image == b"cover-image"
+    assert content_type == "image/jpeg"
+
+
+def test_book_cover_by_title_route_returns_image_bytes(monkeypatch):
+    from app import app
+
+    monkeypatch.setattr(
+        books,
+        "_google_books_cover_lookup_by_title",
+        lambda title, author: "https://books.google.com/books/content?id=cover",
+    )
+    monkeypatch.setattr(
+        books,
+        "_download_book_cover",
+        lambda *_args: (b"image-bytes", "image/jpeg"),
+    )
+    client = app.test_client()
+
+    response = client.get("/api/books/cover-image/by-title?title=Livro&author=Autora")
+    invalid = client.get("/api/books/cover-image/by-title")
+
+    assert response.status_code == 200
+    assert response.data == b"image-bytes"
+    assert response.mimetype == "image/jpeg"
+    assert response.headers["Cache-Control"] == "public, max-age=86400"
+    assert invalid.status_code == 400
+
+
+def test_book_cover_by_title_route_falls_back_to_openlibrary(monkeypatch):
+    from app import app
+
+    monkeypatch.setattr(
+        books,
+        "_google_books_cover_lookup_by_title",
+        lambda *_args: (_ for _ in ()).throw(books._ProviderError("Google Books", "HTTP 429")),
+    )
+    monkeypatch.setattr(
+        books,
+        "_openlibrary_cover_lookup_by_title",
+        lambda *_args: "https://covers.openlibrary.org/b/id/12345-L.jpg?default=false",
+    )
+    monkeypatch.setattr(
+        books,
+        "_download_book_cover",
+        lambda _url, source: (b"openlibrary-image", "image/jpeg") if source == "Open Library" else None,
+    )
+    client = app.test_client()
+
+    response = client.get("/api/books/cover-image/by-title?title=Livro")
+
+    assert response.status_code == 200
+    assert response.data == b"openlibrary-image"
+    assert response.mimetype == "image/jpeg"
+
+
 def test_book_cover_route_returns_image_bytes(monkeypatch):
     from app import app
 

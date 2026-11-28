@@ -31,7 +31,7 @@ const context = {
     el: getElement,
     bookCoverUrl: (book, size = 'M') => {
       const isbn = String(book?.isbn || '').replace(/\D/g, '');
-      return isbn ? `https://library.test/api/books/cover/${isbn}?size=${size}` : '';
+      return isbn ? `https://library.test/api/books/cover-image/${isbn}?size=${size}` : '';
     },
     fmtDate: () => '01/01/2026',
     confirmDialog: async () => true,
@@ -75,7 +75,7 @@ vm.runInContext(
   assert.match(detail, /#002/);
   assert.match(detail, /Indisponível/);
   assert.match(detail, /Aluno/);
-  assert.match(detail, /library\.test\/api\/books\/cover\/9788500000000/);
+  assert.match(detail, /library\.test\/api\/books\/cover-image\/9788500000000/);
   assert.match(detail, /loading="lazy"/);
 
   await context.deleteExemplarFromGenre('book-1', '001');

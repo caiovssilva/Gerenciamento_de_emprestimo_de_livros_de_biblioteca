@@ -27,7 +27,7 @@ const context = {
     paginate: (_books, { page }) => ({ items: [book], page }),
     bookCoverUrl: (item, size = 'M') => {
       const isbn = String(item?.isbn || '').replace(/\D/g, '');
-      return isbn ? `https://library.test/api/books/cover/${isbn}?size=${size}` : '';
+      return isbn ? `https://library.test/api/books/cover-image/${isbn}?size=${size}` : '';
     },
   },
   Store: {
@@ -46,7 +46,7 @@ vm.runInContext(
 context.renderBooks();
 
 const html = getElement('books-tbody').innerHTML;
-assert.match(html, /library\.test\/api\/books\/cover\/9788500000000/);
+assert.match(html, /library\.test\/api\/books\/cover-image\/9788500000000/);
 assert.match(html, /loading="lazy"/);
 assert.match(html, /book-cover-thumb/);
 console.log('book catalog displays lazy-loaded ISBN cover thumbnails');

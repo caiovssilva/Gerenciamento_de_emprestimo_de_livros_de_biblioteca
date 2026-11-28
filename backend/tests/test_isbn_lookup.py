@@ -739,22 +739,24 @@ def test_google_books_cover_lookup_rejects_external_image_hosts(monkeypatch):
         books._google_books_cover_lookup("9788535714432")
 
 
-def test_book_cover_route_redirects_to_google_or_open_library(monkeypatch):
+def test_book_cover_route_returns_image_bytes(monkeypatch):
     from app import app
 
     monkeypatch.setattr(
         books,
-        "_google_books_cover_lookup",
-        lambda _isbn: "https://books.google.com/books/content?id=book-cover",
+        "_book_cover_image",
+        lambda _isbn: (b"image-bytes", "image/png"),
     )
     client = app.test_client()
 
-    response = client.get("/api/books/cover/9788535714432")
-    invalid = client.get("/api/books/cover/9788535714433")
+    response = client.get("/api/books/cover-image/9788535714432")
+    invalid = client.get("/api/books/cover-image/9788535714433")
 
-    assert response.status_code == 302
-    assert response.headers["Location"] == "https://books.google.com/books/content?id=book-cover"
+    assert response.status_code == 200
+    assert response.data == b"image-bytes"
+    assert response.mimetype == "image/png"
     assert response.headers["Cache-Control"] == "public, max-age=86400"
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
     assert invalid.status_code == 400
 
 

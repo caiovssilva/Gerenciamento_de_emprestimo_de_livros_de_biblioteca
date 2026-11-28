@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from openai import OpenAI, OpenAIError
-from flask import Blueprint, request, jsonify, redirect
+from flask import Blueprint, request, jsonify, Response
 from pathlib import Path
 from utils import get_client, sb_exec, new_id, today_str
 from api._helpers import read_json, write_json, table_ok, has_deleted_at, is_offline_error
@@ -34,6 +34,9 @@ _COVER_CACHE: OrderedDict[str, str] = OrderedDict()
 _COVER_CACHE_TIMESTAMPS: dict[str, float] = {}
 _COVER_CACHE_TTL_SECONDS = 24 * 60 * 60
 _COVER_CACHE_MAX_SIZE = 256
+_COVER_IMAGE_CACHE: OrderedDict[str, tuple[bytes, str] | None] = OrderedDict()
+_COVER_IMAGE_CACHE_TIMESTAMPS: dict[str, float] = {}
+_COVER_MISSING_TTL_SECONDS = 5 * 60
 _PROVIDER_TIMEOUT_SECONDS = 6
 _PROVIDER_ATTEMPTS = 2
 _PROVIDER_RETRY_DELAY_SECONDS = 0.2
@@ -461,6 +464,72 @@ def _google_books_cover_lookup(isbn: str) -> str:
     return cover_url
 
 
+def _download_book_cover(url: str, source: str) -> tuple[bytes, str]:
+    request_obj = Request(
+        url,
+        headers={"Accept": "image/avif,image/webp,image/png,image/jpeg", "User-Agent": "Biblioteca/1.0"},
+    )
+    with _open_provider(request_obj, source) as response:
+        final_url = urlsplit(response.geturl())
+        final_host = (final_url.hostname or "").lower()
+        allowed_host = (
+            final_host == "covers.openlibrary.org"
+            or final_host == "books.google.com"
+            or final_host.endswith(".googleusercontent.com")
+        )
+        if final_url.scheme != "https" or not allowed_host:
+            raise _ProviderError(source, "A fonte retornou um endereço de imagem inválido.")
+
+        content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if not content_type.startswith("image/"):
+            raise LookupError("Capa não encontrada para este ISBN.")
+        image_data = response.read(5 * 1024 * 1024 + 1)
+        if not image_data or len(image_data) > 5 * 1024 * 1024:
+            raise _ProviderError(source, "A imagem da capa é inválida ou muito grande.")
+        return image_data, content_type
+
+
+def _book_cover_image(isbn: str) -> tuple[bytes, str] | None:
+    normalized = _normalize_isbn(isbn)
+    _validate_isbn(normalized)
+    cached_at = _COVER_IMAGE_CACHE_TIMESTAMPS.get(normalized, 0)
+    cached_ttl = (
+        _COVER_MISSING_TTL_SECONDS
+        if _COVER_IMAGE_CACHE.get(normalized) is None
+        else _COVER_CACHE_TTL_SECONDS
+    )
+    if normalized in _COVER_IMAGE_CACHE and time.monotonic() - cached_at < cached_ttl:
+        _COVER_IMAGE_CACHE.move_to_end(normalized)
+        return _COVER_IMAGE_CACHE[normalized]
+
+    image = None
+    sources = []
+    try:
+        sources.append((_google_books_cover_lookup(normalized), "Google Books"))
+    except LookupError:
+        pass
+    except _ProviderError as exc:
+        logger.warning("Não foi possível localizar capa no Google Books: %s", exc)
+
+    sources.append((f"https://covers.openlibrary.org/b/isbn/{normalized}-M.jpg?default=false", "Open Library"))
+    for image_url, source in sources:
+        try:
+            image = _download_book_cover(image_url, source)
+            break
+        except LookupError:
+            continue
+        except _ProviderError as exc:
+            logger.warning("Não foi possível baixar capa em %s: %s", source, exc)
+
+    _COVER_IMAGE_CACHE[normalized] = image
+    _COVER_IMAGE_CACHE_TIMESTAMPS[normalized] = time.monotonic()
+    _COVER_IMAGE_CACHE.move_to_end(normalized)
+    while len(_COVER_IMAGE_CACHE) > _COVER_CACHE_MAX_SIZE:
+        expired_isbn, _ = _COVER_IMAGE_CACHE.popitem(last=False)
+        _COVER_IMAGE_CACHE_TIMESTAMPS.pop(expired_isbn, None)
+    return image
+
+
 def _isbnsearch_lookup(isbn: str) -> dict:
     normalized = _normalize_isbn(isbn)
     _validate_isbn(normalized)
@@ -863,8 +932,8 @@ def list_books():
     return jsonify(books)
 
 
-@books_bp.route("/cover/<isbn>", methods=["GET"])
-def redirect_book_cover(isbn):
+@books_bp.route("/cover-image/<isbn>", methods=["GET"])
+def get_book_cover(isbn):
     try:
         normalized = _normalize_isbn(isbn)
         _validate_isbn(normalized)
@@ -872,12 +941,16 @@ def redirect_book_cover(isbn):
         return jsonify({"error": str(exc)}), 400
 
     try:
-        cover_url = _google_books_cover_lookup(normalized)
-    except (LookupError, _ProviderError):
-        cover_url = f"https://covers.openlibrary.org/b/isbn/{normalized}-S.jpg?default=false"
+        image = _book_cover_image(normalized)
+    except _ProviderError:
+        return jsonify({"error": "Não foi possível carregar a capa agora."}), 503
+    if image is None:
+        return jsonify({"error": "Capa não encontrada para este ISBN."}), 404
 
-    response = redirect(cover_url, code=302)
+    image_data, content_type = image
+    response = Response(image_data, mimetype=content_type)
     response.headers["Cache-Control"] = "public, max-age=86400"
+    response.headers["X-Content-Type-Options"] = "nosniff"
     return response
 
 

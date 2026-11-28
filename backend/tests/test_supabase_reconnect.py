@@ -8,6 +8,29 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import utils.supabase_client as sb
 
 
+def test_select_accepts_multiple_column_arguments():
+    class Query:
+        def __init__(self):
+            self.selected = None
+
+        def select(self, columns):
+            self.selected = columns
+            return self
+
+    class Client:
+        def __init__(self):
+            self.query = Query()
+
+        def table(self, _name):
+            return self.query
+
+    client = Client()
+
+    query = sb.SupabaseTable(client, "emprestimos").select("id", "devolvido_em")
+
+    assert query.q.selected == "id,devolvido_em"
+
+
 def test_get_client_retries_after_connection_failure(monkeypatch):
     monkeypatch.setattr(sb, "_URL", "https://example.supabase.co")
     monkeypatch.setattr(sb, "_KEY", "example-key")

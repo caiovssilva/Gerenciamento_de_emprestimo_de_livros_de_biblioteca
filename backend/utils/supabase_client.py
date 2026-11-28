@@ -50,7 +50,10 @@ def _get_env_config():
 class SupabaseTable:
     def __init__(self, client, name):
         self.q = client.table(name)
-    def select(self, c="*"):          self.q = self.q.select(c);                      return self
+    def select(self, c="*", *columns):
+        selected = ",".join((c, *columns))
+        self.q = self.q.select(selected)
+        return self
     def order(self, f, desc=False):   self.q = self.q.order(f, desc=desc);            return self
     def limit(self, n):               self.q = self.q.limit(n);                       return self
     def eq(self, f, v):               self.q = self.q.eq(f, v);                       return self

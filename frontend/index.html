@@ -253,6 +253,16 @@
             <p style="font-size:13px;color:var(--muted);">Categorize seus livros por tipo de literatura para facilitar a busca.</p>
           </div>
           <div class="genres-grid" id="genres-grid"></div>
+          <section id="genre-detail" class="genre-detail" hidden>
+            <div class="genre-detail-header">
+              <button type="button" class="btn" onclick="closeGenreDetails()"><i class="ti ti-arrow-left"></i>Voltar aos gêneros</button>
+              <div>
+                <h2 id="genre-detail-title"></h2>
+                <p id="genre-detail-status" role="status" aria-live="polite"></p>
+              </div>
+            </div>
+            <div id="genre-detail-books" class="genre-detail-books"></div>
+          </section>
         </section>
 
         <!-- ALUNOS -->

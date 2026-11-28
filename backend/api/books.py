@@ -1007,15 +1007,15 @@ def delete_book(book_id):
 @books_bp.route("/<book_id>/exemplars/<exemplar_code>", methods=["DELETE"])
 def delete_exemplar(book_id, exemplar_code):
     sb = get_client()
-    book = None
-    if table_ok(sb, "livros"):
-        try:
-            rows = sb_exec(sb.table("livros").select("*").eq("id", book_id))
-            book = rows[0] if rows else None
-        except Exception:
-            book = None
-    if book is None:
-        book = next((item for item in read_json(BOOKS_FILE) if item.get("id") == book_id), None)
+    if not table_ok(sb, "livros"):
+        return jsonify({"error": "Banco de dados indisponível para excluir o exemplar."}), 503
+    try:
+        rows = sb_exec(sb.table("livros").select("*").eq("id", book_id))
+    except Exception as exc:
+        if is_offline_error(exc):
+            return jsonify({"error": "Banco de dados indisponível para excluir o exemplar."}), 503
+        raise
+    book = rows[0] if rows else None
     if book is None:
         return jsonify({"error": "Livro não encontrado."}), 404
 
@@ -1037,8 +1037,10 @@ def delete_exemplar(book_id, exemplar_code):
 
     try:
         loans = sb_exec(sb.table("emprestimos").select("exemplar", "exemplar_id", "devolvido_em").eq("livro_id", book_id))
-    except Exception:
-        loans = [loan for loan in read_json(LOAN_FILE) if loan.get("livro_id") == book_id]
+    except Exception as exc:
+        if is_offline_error(exc):
+            return jsonify({"error": "Não foi possível verificar empréstimos ativos; tente novamente."}), 503
+        raise
     target_ids = {str(target.get("id", "")), str(target.get("qr_data", "")), f"EXEMPLAR-{target.get('id', '')}"}
     has_active_loan = any(
         not loan.get("devolvido_em")
@@ -1055,21 +1057,11 @@ def delete_exemplar(book_id, exemplar_code):
         "exemplares_ids": [item.get("id") for item in remaining if item.get("id")],
     }
 
-    if table_ok(sb, "livros"):
-        try:
-            sb_exec(sb.table("livros").update(payload).eq("id", book_id))
-        except Exception as exc:
-            if not is_offline_error(exc):
-                raise
+    try:
+        sb_exec(sb.table("livros").update(payload).eq("id", book_id))
+    except Exception as exc:
+        if is_offline_error(exc):
+            return jsonify({"error": "Não foi possível salvar a exclusão do exemplar; tente novamente."}), 503
+        raise
     updated_book = {**book, **payload}
-    local_books = read_json(BOOKS_FILE)
-    local_match = False
-    for local_book in local_books:
-        if local_book.get("id") == book_id:
-            local_book.update(payload)
-            local_match = True
-            break
-    if local_match or not table_ok(sb, "livros"):
-        write_json(BOOKS_FILE, local_books)
-
     return jsonify(updated_book)

@@ -2,6 +2,10 @@
  * pages/genres.js  —  Gerenciamento de Gêneros de Livro
  */
 
+let _selectedGenreId = null;
+let _genreDetailBooks = [];
+let _genreDetailLoans = [];
+
 function renderGenres() {
   const genres = Store.genres();
   const wrap   = Utils.el("genres-grid");
@@ -16,7 +20,7 @@ function renderGenres() {
     const total = (g.total_livros||0);
     const ico   = g.icone||"ti-book";
     const cor   = g.cor||"#6366f1";
-    return `<div class="genre-card" style="border-top:3px solid ${cor};">
+    return `<div class="genre-card" data-genre-id="${g.id}" tabindex="0" role="button" aria-label="Ver livros do gênero ${g.nome}" style="border-top:3px solid ${cor};">
       <div class="genre-icon" style="background:${cor}22;color:${cor};">
         <i class="ti ${ico}"></i>
       </div>
@@ -25,11 +29,145 @@ function renderGenres() {
         <div class="genre-count">${total} livro(s)</div>
       </div>
       <div class="genre-actions">
+        <button class="btn btn-sm" type="button" title="Ver livros e exemplares" aria-label="Ver livros do gênero ${g.nome}" onclick="event.stopPropagation();openGenreDetails('${g.id}')"><i class="ti ti-books"></i></button>
         <button class="btn btn-sm" title="Editar"  onclick="editGenre('${g.id}')"><i class="ti ti-edit"></i></button>
         <button class="btn btn-sm btn-danger" title="Excluir" onclick="deleteGenre('${g.id}')"><i class="ti ti-trash"></i></button>
       </div>
     </div>`;
   }).join("");
+
+  wrap.onclick = event => {
+    if (event.target.closest("button")) return;
+    const card = event.target.closest("[data-genre-id]");
+    if (card) openGenreDetails(card.dataset.genreId);
+  };
+  wrap.onkeydown = event => {
+    if (!["Enter", " "].includes(event.key) || event.target.closest("button")) return;
+    const card = event.target.closest("[data-genre-id]");
+    if (!card) return;
+    event.preventDefault();
+    openGenreDetails(card.dataset.genreId);
+  };
+}
+
+function closeGenreDetails() {
+  _selectedGenreId = null;
+  _genreDetailBooks = [];
+  _genreDetailLoans = [];
+  Utils.el("genre-detail").hidden = true;
+  Utils.el("genres-grid").hidden = false;
+}
+
+async function openGenreDetails(genreId) {
+  const genre = Store.genreById(genreId);
+  if (!genre) return;
+
+  _selectedGenreId = genreId;
+  _genreDetailBooks = Store.books().filter(book => String(book.genero_id) === String(genreId));
+  _genreDetailLoans = Store.loans().filter(loan => !loan.devolvido_em);
+  Utils.el("genres-grid").hidden = true;
+  Utils.el("genre-detail").hidden = false;
+  renderGenreDetails();
+
+  try {
+    const [books, loans] = await Promise.all([
+      API.books.list("", genreId),
+      API.loans.list("active"),
+    ]);
+    if (_selectedGenreId !== genreId) return;
+    _genreDetailBooks = books;
+    _genreDetailLoans = loans;
+    renderGenreDetails();
+  } catch (error) {
+    if (_selectedGenreId !== genreId) return;
+    Utils.el("genre-detail-status").textContent = `Não foi possível atualizar os exemplares: ${error.message}`;
+  }
+}
+
+function renderGenreDetails() {
+  const genre = Store.genreById(_selectedGenreId);
+  if (!genre) return;
+
+  const title = Utils.el("genre-detail-title");
+  const status = Utils.el("genre-detail-status");
+  const container = Utils.el("genre-detail-books");
+  title.textContent = `Livros — ${genre.nome}`;
+  status.textContent = `${_genreDetailBooks.length} livro(s) neste gênero.`;
+
+  if (!_genreDetailBooks.length) {
+    container.innerHTML = `<div class="genre-empty-state">Nenhum livro cadastrado neste gênero.</div>`;
+    return;
+  }
+
+  const students = new Map(Store.students().map(student => [String(student.id), student]));
+  const canDelete = !isLibrarian();
+  container.innerHTML = _genreDetailBooks.map(book => {
+    const exemplars = Array.isArray(book.exemplares_meta) && book.exemplares_meta.length
+      ? book.exemplares_meta
+      : Array.from({ length: Number(book.exemplares || book.copies || 1) }, (_, index) => ({
+          code: String(index + 1).padStart(3, "0"),
+        }));
+    const activeLoans = _genreDetailLoans.filter(loan => String(loan.livro_id) === String(book.id));
+    const rows = exemplars.map(exemplar => {
+      const code = String(exemplar.code || "");
+      const loan = activeLoans.find(item =>
+        String(item.exemplar || "").padStart(3, "0") === code.padStart(3, "0")
+        || (exemplar.id && String(item.exemplar_id || "").replace(/^EXEMPLAR-/, "") === String(exemplar.id).replace(/^EXEMPLAR-/, ""))
+      );
+      if (loan) {
+        const student = students.get(String(loan.aluno_id));
+        const dueDate = loan.data_devolucao_prevista ? ` · devolução ${Utils.fmtDate(loan.data_devolucao_prevista)}` : "";
+        return `<div class="exemplar-item unavailable">
+          <div><span class="exemplar-code">#${code}</span><span class="badge badge-red">Indisponível</span><span>${_genreEscapeHtml(student?.nome || student?.name || "Emprestado")}${dueDate}</span></div>
+          ${canDelete ? `<button class="btn btn-sm btn-danger" type="button" title="Exemplar emprestado não pode ser excluído" aria-label="Exemplar #${code} emprestado" disabled><i class="ti ti-trash"></i></button>` : ""}
+        </div>`;
+      }
+      return `<div class="exemplar-item">
+        <div><span class="exemplar-code">#${code}</span><span class="badge badge-green">Disponível</span></div>
+        ${canDelete ? `<button class="btn btn-sm btn-danger" type="button" title="${exemplars.length === 1 ? "O último exemplar não pode ser excluído" : `Excluir exemplar #${code}`}" aria-label="Excluir exemplar #${code}" ${exemplars.length === 1 ? "disabled" : `onclick="deleteExemplarFromGenre('${book.id}','${code}')"`}><i class="ti ti-trash"></i></button>` : ""}
+      </div>`;
+    }).join("");
+
+    return `<article class="genre-detail-book">
+      <h3>${_genreEscapeHtml(book.titulo || book.title || "Livro sem título")}</h3>
+      <p>${_genreEscapeHtml(book.autor || book.author || "Autor não informado")} · ${exemplars.length} exemplar(es)</p>
+      <div class="exemplar-list">${rows}</div>
+    </article>`;
+  }).join("");
+}
+
+function _genreEscapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, character => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[character]);
+}
+
+async function deleteExemplarFromGenre(bookId, exemplarCode) {
+  const book = _genreDetailBooks.find(item => item.id === bookId) || Store.bookById(bookId);
+  if (!book) return;
+  const confirmed = await Utils.confirmDialog(
+    `Excluir permanentemente o exemplar #${exemplarCode} de "${book.titulo || book.title}"? O QR desse exemplar deixará de funcionar. O histórico de empréstimos já concluídos será mantido.`,
+    {
+      title: "Excluir exemplar",
+      confirmText: "Excluir exemplar",
+      danger: true,
+    },
+  );
+  if (!confirmed) return;
+
+  try {
+    const updatedBook = await API.books.deleteExemplar(bookId, exemplarCode);
+    const books = Store.books();
+    Store.setBooks(books.some(item => item.id === bookId)
+      ? books.map(item => item.id === bookId ? updatedBook : item)
+      : [...books, updatedBook]);
+    _genreDetailBooks = _genreDetailBooks.map(item => item.id === bookId ? updatedBook : item);
+    renderGenreDetails();
+    renderBooks();
+    Utils.toast(`Exemplar #${exemplarCode} excluído permanentemente do acervo.`, "success");
+  } catch (error) {
+    Utils.toast(error.message || "Não foi possível excluir o exemplar.", "error");
+  }
 }
 
 function openAddGenre() {

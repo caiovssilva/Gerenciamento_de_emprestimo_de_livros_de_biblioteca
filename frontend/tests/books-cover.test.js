@@ -4,12 +4,10 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const elements = new Map();
-const mockCover = {
-  dataset: { fallbackSrc: '' },
-  src: '',
-  removed: false,
-  addEventListener: (_event, handler) => { mockCover.onError = handler; },
-  remove: () => { mockCover.removed = true; },
+const appendedCovers = [];
+const mockCoverContainer = {
+  appended: [],
+  append: (element) => { mockCoverContainer.appended.push(element); },
 };
 const getElement = (id) => {
   if (!elements.has(id)) {
@@ -17,7 +15,7 @@ const getElement = (id) => {
       value: '',
       innerHTML: '',
       querySelectorAll: () => [],
-      querySelector: () => mockCover,
+      querySelector: (selector) => selector === '.exemplares-book-cover' ? mockCoverContainer : null,
     });
   }
   return elements.get(id);
@@ -35,6 +33,18 @@ const context = {
   document: {
     addEventListener: () => {},
     getElementById: getElement,
+    createElement: (tag) => {
+      if (tag !== 'img') return {};
+      const image = {
+        src: '',
+        removed: false,
+        listeners: {},
+        addEventListener: (event, handler) => { image.listeners[event] = handler; },
+        remove: () => { image.removed = true; },
+      };
+      appendedCovers.push(image);
+      return image;
+    },
   },
   Utils: {
     el: getElement,
@@ -79,26 +89,34 @@ const html = getElement('books-tbody').innerHTML;
 assert.match(html, /library\.test\/api\/books\/cover-image\/9788500000000/);
 assert.match(html, /loading="lazy"/);
 assert.match(html, /book-cover-thumb/);
-context.showExemplares('book-1');
+assert.match(html, /showExemplares\('book-1', this\)/);
+const trigger = {
+  closest: () => ({
+    querySelector: () => ({
+      currentSrc: 'https://library.test/api/books/cover-image/existing-cover',
+      src: 'https://library.test/api/books/cover-image/9788500000000',
+    }),
+  }),
+};
+context.showExemplares('book-1', trigger);
 const exemplarHtml = getElement('exemplares-list').innerHTML;
 assert.equal(getElement('modal-ex-title').textContent, 'Livro de teste');
 assert.equal(context.openedModal, 'modal-exemplares');
 assert.match(exemplarHtml, /exemplares-book-cover/);
-assert.match(exemplarHtml, /cover-image\/9788500000000/);
-assert.match(exemplarHtml, /data-fallback-src="https:\/\/library\.test\/api\/books\/cover-image\/by-title\?title=Livro%20de%20teste&author=Autora"/);
-mockCover.src = 'https://library.test/api/books/cover-image/9788500000000';
-mockCover.dataset.fallbackSrc = 'https://library.test/api/books/cover-image/by-title?title=Livro%20de%20teste&author=Autora';
-mockCover.onError();
-assert.equal(mockCover.src, mockCover.dataset.fallbackSrc);
-mockCover.onError();
-assert.equal(mockCover.removed, true);
+const isbnCover = appendedCovers[0];
+assert.equal(isbnCover.src, 'https://library.test/api/books/cover-image/existing-cover');
+assert.equal(isbnCover.loading, 'eager');
+assert.equal(mockCoverContainer.appended.at(-1), isbnCover);
+isbnCover.listeners.error();
+assert.equal(isbnCover.src, 'https://library.test/api/books/cover-image/by-title?title=Livro%20de%20teste&author=Autora');
+isbnCover.listeners.error();
+assert.equal(isbnCover.removed, true);
 assert.match(exemplarHtml, /#001/);
 assert.match(exemplarHtml, /#002/);
 assert.ok(exemplarHtml.indexOf('exemplares-book-summary') < exemplarHtml.indexOf('exemplar-list'));
 book.isbn = '';
-mockCover.removed = false;
-mockCover.dataset.fallbackSrc = '';
 context.showExemplares('book-1');
-assert.match(getElement('exemplares-list').innerHTML, /cover-image\/by-title\?title=Livro%20de%20teste&author=Autora/);
-assert.equal(mockCover.dataset.fallbackSrc, '');
+const titleCover = appendedCovers[1];
+assert.equal(titleCover.src, 'https://library.test/api/books/cover-image/by-title?title=Livro%20de%20teste&author=Autora');
+assert.equal(typeof titleCover.listeners.error, 'function');
 console.log('book catalog displays lazy-loaded ISBN cover thumbnails');

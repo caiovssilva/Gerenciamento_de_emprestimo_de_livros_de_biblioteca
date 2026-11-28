@@ -78,7 +78,7 @@ function renderBooks() {
       <td style="font-weight:600;color:${color};">${avail}</td>
       <td>
         <div style="display:flex;gap:4px;flex-wrap:wrap;">
-          <button class="btn btn-sm" title="Ver exemplares"  onclick="showExemplares('${b.id}')"><i class="ti ti-list-details"></i></button>
+          <button class="btn btn-sm" title="Ver exemplares"  onclick="showExemplares('${b.id}', this)"><i class="ti ti-list-details"></i></button>
           <button class="btn btn-sm" title="QR Code"         onclick="showEntityQR('book','${b.id}')"><i class="ti ti-qrcode"></i></button>
           <button class="btn btn-sm" title="Imprimir cartão" onclick="printCard('book','${b.id}')"><i class="ti ti-printer"></i></button>${manageBtns}
         </div>
@@ -379,7 +379,7 @@ async function deleteExemplar(bookId, exemplarCode) {
   }
 }
 
-function showExemplares(bookId) {
+function showExemplares(bookId, trigger = null) {
   const book = Store.bookById(bookId);
   if (!book) return;
   const bookTitle = book.titulo || book.title || "Livro";
@@ -418,27 +418,37 @@ function showExemplares(bookId) {
     </div>`;
   }).join("");
 
-  const isbnCoverUrl = Utils.bookCoverUrl(book, "M");
+  const existingCover = trigger?.closest("tr")?.querySelector(".book-cover-thumb img");
+  const existingCoverUrl = existingCover?.currentSrc || existingCover?.src || "";
+  const isbnCoverUrl = existingCoverUrl || Utils.bookCoverUrl(book, "M");
   const coverUrl = isbnCoverUrl || Utils.bookCoverSearchUrl(book);
   const fallbackCoverUrl = isbnCoverUrl ? Utils.bookCoverSearchUrl(book) : "";
   Utils.el("exemplares-list").innerHTML = `
     <div class="exemplares-book-summary">
       <div class="exemplares-book-cover">
         <i class="ti ti-book-2" aria-hidden="true"></i>
-        ${coverUrl ? `<img src="${coverUrl}" alt="Capa do livro" decoding="async" data-fallback-src="${fallbackCoverUrl}">` : ""}
       </div>
       <p>${all.length} exemplar(es)</p>
     </div>
     <div class="exemplar-list">${html}</div>`;
-  const cover = Utils.el("exemplares-list").querySelector(".exemplares-book-cover img");
-  if (cover) cover.addEventListener("error", () => {
-    const fallbackUrl = cover.dataset.fallbackSrc;
-    if (fallbackUrl && cover.src !== fallbackUrl) {
-      cover.src = fallbackUrl;
-      return;
-    }
-    cover.remove();
-  });
+  const coverContainer = Utils.el("exemplares-list").querySelector(".exemplares-book-cover");
+  if (coverUrl && coverContainer) {
+    const cover = document.createElement("img");
+    let usingFallback = false;
+    cover.alt = `Capa de ${bookTitle}`;
+    cover.decoding = "async";
+    cover.loading = "eager";
+    cover.addEventListener("error", () => {
+      if (!usingFallback && fallbackCoverUrl) {
+        usingFallback = true;
+        cover.src = fallbackCoverUrl;
+        return;
+      }
+      cover.remove();
+    });
+    coverContainer.append(cover);
+    cover.src = coverUrl;
+  }
   Utils.openModal("modal-exemplares");
 }
 

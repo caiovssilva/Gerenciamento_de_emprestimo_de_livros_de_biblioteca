@@ -24,6 +24,8 @@ assert.match(appSource, /onError:\s*\(error\)\s*=>/);
 assert.match(appSource, /new EventSource\("\/api\/events"\)/);
 assert.match(appSource, /syncAll\(\{ force: true \}\)/);
 assert.match(appSource, /setupCrossInstanceSync\(\)/);
+assert.doesNotMatch(appSource, /await waitForDatabase/);
+assert.match(appSource, /database-wait-screen"\)\.style\.display = "none"/);
 assert.match(appSource, /function leaveSelfServiceStudentSession\(\)/);
 assert.match(appSource, /self-service-login-screen.*style\.display = "flex"/s);
 assert.doesNotMatch(appSource, /onStop:\s*returnFromSelfServiceLoginScreen/);
@@ -368,7 +370,7 @@ vm.runInContext(
   pages.find((page) => page.id === 'page-salas').classList.add('active');
 
   await context.syncAll();
-  assert.strictEqual(syncOptions.length, 3);
+  assert.strictEqual(syncOptions.length, 2, 'sincronizar salas não carrega gêneros sem necessidade');
   assert.strictEqual(syncOptions.every((options) => options.render === false), true);
   assert.strictEqual(roomRenders, 1, 'o sync agregado renderiza apenas a página ativa');
 
@@ -379,7 +381,7 @@ vm.runInContext(
   };
   vm.runInContext("currentUser = { role: 'admin' }", context);
   context.setupCrossInstanceSync();
-  assert.strictEqual(context.crossInstanceSyncDelay, 15000);
+  assert.strictEqual(context.crossInstanceSyncDelay, 60000);
   context.crossInstanceSyncCallback();
   await new Promise((resolve) => setImmediate(resolve));
   assert.strictEqual(crossInstanceSyncCalls, 1, 'usuários autenticados sincronizam com a base compartilhada');

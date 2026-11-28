@@ -197,33 +197,6 @@ def restrict_self_service_api():
         return None
     return jsonify({"error": "A sessão de autoatendimento permite apenas operar os empréstimos da carteirinha lida."}), 403
 
-@app.before_request
-def require_database_for_api():
-    """Impede que qualquer API de negócio sirva ou grave dados locais."""
-    if not request.path.startswith("/api/") or request.path in {
-        "/api/health",
-        "/api/ready",
-        "/api/auth/config/supabase",
-        "/api/config/supabase",
-        "/api/auth/supabase-config",
-        "/api/supabase-config",
-        "/api/books/isbn-lookup",
-        "/api/books/isbn-vision",
-        "/api/events",
-    }:
-        return None
-    try:
-        from utils import get_client, sb_exec
-        sb_exec(get_client().table("livros").select("id").limit(1))
-    except Exception as exc:
-        logger.warning("API bloqueada: Supabase indisponível: %s", exc)
-        return jsonify({
-            "error": "Banco de dados indisponível. A aplicação está aguardando a conexão.",
-            "code": "DATABASE_UNAVAILABLE",
-            "retry_after": 3,
-        }), 503
-    return None
-
 # ── Tratamento de erros ───────────────────────────────────────────────
 @app.errorhandler(HTTPException)
 def handle_http(err):

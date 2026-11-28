@@ -136,8 +136,8 @@ function toggleTheme() {
 let _syncInFlight = false;
 let _lastSuccessfulSyncTs = 0;
 const SYNC_COOLDOWN_MS = 7000;
-const CROSS_INSTANCE_SYNC_INTERVAL_MS = 30000;
-const SELF_SERVICE_SETTINGS_SYNC_INTERVAL_MS = 15000;
+const CROSS_INSTANCE_SYNC_INTERVAL_MS = 60000;
+const SELF_SERVICE_SETTINGS_SYNC_INTERVAL_MS = 30000;
 let _realtimeEventSource = null;
 let _crossInstanceSyncTimer = null;
 let _crossInstanceSyncInFlight = false;
@@ -640,11 +640,15 @@ function improveFormAccessibility() {
 
 // ── Sync ──────────────────────────────────────────────────────────────
 async function syncAll({ force = false, render = true } = {}) {
-  await Promise.all([
-    syncData({ force, render: false }),
-    syncRooms({ render: false }),
-    syncGenres({ render: false }),
-  ]);
+  const activePage = Utils.qs(".page.active")?.id?.replace("page-", "") || "dashboard";
+  const syncs = [syncData({ force, render: false })];
+  if (["dashboard", "alunos", "salas"].includes(activePage)) {
+    syncs.push(syncRooms({ render: false }));
+  }
+  if (["livros", "generos"].includes(activePage)) {
+    syncs.push(syncGenres({ render: false }));
+  }
+  await Promise.all(syncs);
   if (render) _renderActivePage({ preserveLoanForm: force });
 }
 
@@ -681,13 +685,27 @@ async function syncData({ force = false, render = true } = {}) {
   const st = Utils.el("cloud-status");
   if (st) st.innerHTML = `<i class="ti ti-loader" style="animation:spin 1s linear infinite;display:inline-block;"></i> Sincronizando...`;
   try {
-    const [books, students, loans] = await Promise.all([API.books.list(), API.students.list(), API.loans.list()]);
-    Store.setBooks(books); Store.setStudents(students); Store.setLoans(loans);
+    const results = await Promise.allSettled([
+      API.books.list(),
+      API.students.list(),
+      API.loans.list(),
+    ]);
+    const setters = [Store.setBooks, Store.setStudents, Store.setLoans];
+    const failures = [];
+    results.forEach((result, index) => {
+      if (result.status === "fulfilled") setters[index](result.value);
+      else failures.push(result.reason);
+    });
+    if (failures.length) {
+      if (st) st.innerHTML = `<span style="color:var(--amber)"><i class="ti ti-alert-triangle"></i> Alguns dados não puderam ser atualizados</span>`;
+      failures.forEach(error => console.warn("Sincronização de dados interrompida:", error.message));
+      if (render) _renderActivePage();
+      return;
+    }
     _lastSuccessfulSyncTs = Date.now();
     if (st) st.innerHTML = `<span style="color:var(--green)"><i class="ti ti-cloud-check"></i> Conectado — ${new Date().toLocaleTimeString("pt-BR")}</span>`;
     if (render) _renderActivePage();
   } catch (error) {
-    Store.clear();
     if (st) st.innerHTML = `<span style="color:var(--amber)"><i class="ti ti-alert-triangle"></i> Banco indisponível — aguardando reconexão</span>`;
     console.warn("Sincronização de dados interrompida:", error.message);
     if (render) _renderActivePage();
@@ -733,6 +751,12 @@ function navigateTo(page) {
   if (page==="alunos")     renderStudents();
   if (page==="salas")      renderRooms();
   if (page==="generos")    renderGenres();
+  if ((page==="alunos" || page==="salas") && Store.rooms().length === 0) {
+    syncRooms({ render: true });
+  }
+  if (page==="generos" && Store.genres().length === 0) {
+    syncGenres({ render: true });
+  }
   if (page==="emprestimo") { renderLoans(); resetLoanForm(); renderLoanScanPanel(); }
   if (page==="relatorios") { Charts.init(); Reports.init(); }
   if (page==="controle") loadSelfServiceSettings();
@@ -1745,25 +1769,6 @@ function decodeQrPayload(code) {
   return resolveQRCode(code);
 }
 
-async function waitForDatabase() {
-  const screen = Utils.el("database-wait-screen");
-  const status = Utils.el("database-wait-status");
-  while (true) {
-    try {
-      const response = await fetch("/api/ready", { cache: "no-store" });
-      const data = await response.json().catch(() => ({}));
-      if (response.ok && data.database === "conectado") {
-        screen.style.display = "none";
-        return;
-      }
-      status.textContent = "Banco indisponível. Nova tentativa em 3 segundos...";
-    } catch {
-      status.textContent = "Backend indisponível. Nova tentativa em 3 segundos...";
-    }
-    await new Promise(resolve => setTimeout(resolve, 3000));
-  }
-}
-
 function setupRealtimeSync() {
   if (_realtimeEventSource || typeof EventSource === "undefined") return;
 
@@ -1776,18 +1781,31 @@ function setupRealtimeSync() {
     }
 
     if (currentUser?.role === "self_service") {
-      if (payload.resource === "loans" || payload.resource === "settings") {
-        await loadSelfServiceSettings();
-        await loadSelfServiceHistory();
-      }
+      if (payload.resource === "loans") await loadSelfServiceHistory();
+      if (payload.resource === "settings") await loadSelfServiceSettings();
       return;
     }
 
     if (!currentUser) return;
-    await syncAll({ force: true });
     if (payload.resource === "settings") {
       await loadSelfServiceSettings();
+      return;
     }
+    if (payload.resource === "reports") {
+      if (Utils.qs(".page.active")?.id === "page-relatorios") Charts.refresh();
+      return;
+    }
+    const refreshers = {
+      books: () => API.books.list().then(Store.setBooks),
+      students: () => API.students.list().then(Store.setStudents),
+      loans: () => API.loans.list().then(Store.setLoans),
+      rooms: () => API.rooms.list().then(Store.setRooms),
+      genres: () => API.genres.list().then(Store.setGenres),
+    };
+    const refresh = refreshers[payload.resource];
+    if (!refresh) return;
+    await refresh();
+    _renderActivePage({ preserveLoanForm: true });
   }, 180);
 
   _realtimeEventSource = new EventSource("/api/events");
@@ -1821,8 +1839,8 @@ function setupCrossInstanceSync() {
 
 // ── Init ──────────────────────────────────────────────────────────────
 document.addEventListener("DOMContentLoaded", async () => {
-  await waitForDatabase();
-  await loadSelfServiceSettings();
+  Utils.el("database-wait-screen").style.display = "none";
+  loadSelfServiceSettings();
   setupRealtimeSync();
   setupSelfServiceSettingsSync();
   setupCrossInstanceSync();
@@ -1858,10 +1876,10 @@ document.addEventListener("DOMContentLoaded", async () => {
         : `<span class="role-badge role-admin"><i class="ti ti-shield-check"></i>Administrador</span>`;
 
       _applyRolePermissions();
-      await loadSelfServiceSettings();
+      loadSelfServiceSettings();
       scheduleSessionTimeout();
       navigateTo(currentUser.role === "librarian" ? "emprestimo" : "dashboard");
-      await syncAll();
+      syncAll();
     }
   }
 

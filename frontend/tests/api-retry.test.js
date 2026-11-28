@@ -41,14 +41,21 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, "../assets/js/api.js"), "ut
 
   responses.push(
     { ok: false, status: 503, body: JSON.stringify({ error: "Database unavailable" }) },
-    { ok: false, status: 503, body: JSON.stringify({ error: "Database unavailable" }) },
+  );
+  const unavailableReads = calls.length;
+  await assert.rejects(vm.runInContext("API.rooms.list()", context), /Database unavailable/);
+  assert.strictEqual(calls.length - unavailableReads, 1, "erros 503 sem indicação de recuperação não devem atrasar a interface com tentativas inúteis");
+
+  responses.push(
+    { ok: false, status: 503, body: JSON.stringify({ error: "Database unavailable", code: "DATABASE_UNAVAILABLE" }) },
+    { ok: false, status: 503, body: JSON.stringify({ error: "Database unavailable", code: "DATABASE_UNAVAILABLE" }) },
     { ok: true, status: 200, body: JSON.stringify([]) },
   );
   const readsBeforeRetry = calls.length;
   const rooms = await vm.runInContext("API.rooms.list()", context);
   assert.strictEqual(rooms.length, 0);
-  assert.strictEqual(calls.length - readsBeforeRetry, 3, "Leituras devem tentar novamente até duas vezes após 503");
-  assert.deepStrictEqual(errors, [], "Falhas de leitura recuperadas não devem ser registradas");
+  assert.strictEqual(calls.length - readsBeforeRetry, 3, "erros explicitamente transitórios devem tentar novamente até duas vezes");
+  assert.strictEqual(errors.length, 1, "somente a falha sem retry deve ser registrada");
 
   responses.push(
     { ok: false, status: 503, body: JSON.stringify({ error: "Database unavailable" }) },
@@ -57,7 +64,7 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, "../assets/js/api.js"), "ut
   const writesBeforeRetry = calls.length;
   await assert.rejects(vm.runInContext('API.rooms.create({ nome: "Sala" })', context), /Database unavailable/);
   assert.strictEqual(calls.length - writesBeforeRetry, 1, "Gravações não devem ser repetidas automaticamente");
-  assert.strictEqual(errors.length, 1, "A falha final de gravação deve ser registrada");
+  assert.strictEqual(errors.length, 2, "falhas finais de leitura e gravação devem ser registradas");
   console.log("api retry test passed");
 })().catch(error => {
   console.error(error);

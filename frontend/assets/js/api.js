@@ -34,6 +34,7 @@ async function apiFetch(path, options = {}, retryGatewayErrors = false, attempt 
     if (!res.ok) {
       const error = new Error(data.error || `Erro HTTP ${res.status}`);
       error.status = res.status;
+      error.code = data.code;
       throw error;
     }
     return data;
@@ -41,7 +42,7 @@ async function apiFetch(path, options = {}, retryGatewayErrors = false, attempt 
     const method = String(options.method || "GET").toUpperCase();
     const retryDatabaseRead = ["GET", "HEAD"].includes(method)
       && attempt < DB_READ_RETRY_DELAYS_MS.length
-      && (err.status === 503 || err.status == null);
+      && (err.code === "DATABASE_UNAVAILABLE" || err.status == null);
     const retryGatewayRequest = retryGatewayErrors
       && [502, 503, 504].includes(err.status)
       && attempt === 0;

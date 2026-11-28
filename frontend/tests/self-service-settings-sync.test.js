@@ -51,7 +51,7 @@ context.updateLoanDaysControl = () => {};
 
 (async () => {
   context.setupSelfServiceSettingsSync();
-  assert.strictEqual(intervals[0].delay, 15000);
+  assert.strictEqual(intervals[0].delay, 30000);
   assert.strictEqual(typeof visibilityHandler, 'function');
 
   await intervals[0].callback();
@@ -68,7 +68,7 @@ context.updateLoanDaysControl = () => {};
   assert.strictEqual(settingsRequests, 2, 'settings refresh immediately when the app becomes visible');
 
   context.setupCrossInstanceSync();
-  assert.strictEqual(intervals[1].delay, 30000, 'full data sync runs less frequently to reduce mobile traffic');
+  assert.strictEqual(intervals[1].delay, 60000, 'background requests run infrequently to reduce mobile traffic');
   console.log('self-service settings sync tests passed');
 })().catch(error => {
   console.error(error);

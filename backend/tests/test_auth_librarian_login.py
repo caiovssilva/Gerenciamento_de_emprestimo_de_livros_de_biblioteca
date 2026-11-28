@@ -127,6 +127,7 @@ def test_login_returns_database_unavailable_when_supabase_is_offline(client, mon
     def unavailable_client():
         raise ConnectionError("Supabase indisponível")
 
+    monkeypatch.setattr(auth_module, "get_client", unavailable_client)
     monkeypatch.setattr(utils, "get_client", unavailable_client)
 
     response = client.post(

@@ -131,13 +131,13 @@ function renderGenreDetails() {
     }).join("");
 
     return `<article class="genre-detail-book">
+      <h3>${_genreEscapeHtml(bookTitle)}</h3>
       <div class="genre-detail-book-content">
         <div class="genre-book-cover">
           <div class="genre-book-cover-placeholder" aria-hidden="true"><i class="ti ti-book-2"></i></div>
           ${coverUrl ? `<img src="${coverUrl}" alt="Capa de ${_genreEscapeHtml(bookTitle)}" loading="lazy" decoding="async">` : ""}
         </div>
         <div class="genre-detail-book-info">
-          <h3>${_genreEscapeHtml(bookTitle)}</h3>
           <p>${_genreEscapeHtml(book.autor || book.author || "Autor não informado")} · ${exemplars.length} exemplar(es)</p>
           <div class="exemplar-list">${rows}</div>
         </div>

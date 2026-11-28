@@ -1606,37 +1606,44 @@ body.modal-open { overflow: hidden; }
 .genre-detail-book { background: var(--surface); border: 1px solid var(--border); border-radius: var(--rl); padding: 1rem; }
 .genre-detail-book h3 { margin: 0 0 .25rem; font-size: 16px; }
 .genre-detail-book p { margin: 0 0 .75rem; color: var(--muted); font-size: 13px; }
-.genre-detail-book-content { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 1rem; }
-.genre-book-cover { position: relative; width: 128px; aspect-ratio: 2 / 3; overflow: hidden; border-radius: 6px; background: var(--bg); }
+.genre-detail-book-content { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 1rem; align-items: start; }
+.genre-book-cover { position: relative; width: 180px; aspect-ratio: 2 / 3; overflow: hidden; border-radius: 6px; background: var(--bg); }
 .genre-book-cover-placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 32px; }
 .genre-book-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .genre-detail-book-info { min-width: 0; }
+.genre-detail-book > h3 { margin-bottom: .75rem; }
+.exemplares-book-summary { display: grid; justify-items: center; gap: .75rem; margin: .25rem auto 1.25rem; text-align: center; }
+.exemplares-book-summary p { margin: 0; color: var(--muted); font-size: 14px; }
+.exemplares-book-cover { position: relative; width: min(200px, 52vw); aspect-ratio: 2 / 3; overflow: hidden; border-radius: 8px; color: var(--muted); background: var(--bg); box-shadow: var(--shadow); }
+.exemplares-book-cover > i { display: grid; height: 100%; place-items: center; font-size: 42px; }
+.exemplares-book-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .genre-detail-book .exemplar-item { gap: .75rem; }
 .genre-detail-book .exemplar-item > div { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
 .genre-empty-state { padding: 1.5rem; text-align: center; color: var(--muted); background: var(--surface); border: 1px dashed var(--border); border-radius: var(--rl); }
-.book-cover-cell { width: 84px; }
-.book-cover-thumb { position: relative; display: grid; width: 64px; height: 94px; place-items: center; overflow: hidden; border-radius: 4px; color: var(--muted); background: var(--bg); font-size: 25px; }
+.book-cover-cell { width: 106px; }
+.book-cover-thumb { position: relative; display: grid; width: 84px; height: 126px; place-items: center; overflow: hidden; border-radius: 4px; color: var(--muted); background: var(--bg); font-size: 30px; }
 .book-cover-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .history-book-cell { display: flex; align-items: center; gap: .75rem; min-width: 180px; }
-.history-book-cover { position: relative; display: grid; width: 56px; height: 82px; flex: 0 0 auto; place-items: center; overflow: hidden; border-radius: 4px; color: var(--muted); background: var(--bg); font-size: 22px; }
+.history-book-cover { position: relative; display: grid; width: 76px; height: 114px; flex: 0 0 auto; place-items: center; overflow: hidden; border-radius: 4px; color: var(--muted); background: var(--bg); font-size: 26px; }
 .history-book-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .history-book-text { min-width: 0; }
 .history-book-text strong, .history-book-text small { display: block; }
 .history-book-text small { margin-top: .25rem; color: var(--muted); }
-.active-loan-cover { position: relative; width: 60px; height: 88px; flex: 0 0 auto; overflow: hidden; border-radius: 4px; color: var(--muted); background: var(--bg); }
+.active-loan-cover { position: relative; width: 76px; height: 114px; flex: 0 0 auto; overflow: hidden; border-radius: 4px; color: var(--muted); background: var(--bg); }
 .active-loan-cover i { display: grid; height: 100%; place-items: center; font-size: 24px; }
 .active-loan-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .active-loan-item { gap: .75rem; }
 .self-service-history-table td:first-child { min-width: 205px; }
-.self-service-history-table .history-book-cover { width: 64px; height: 94px; }
+.self-service-history-table .history-book-cover { width: 76px; height: 114px; }
 @media (max-width: 520px) {
   .genre-detail-book { padding: .75rem; }
-  .genre-detail-book-content { grid-template-columns: 96px minmax(0, 1fr); gap: .75rem; }
-  .genre-book-cover { width: 96px; }
-  .book-cover-cell { width: 76px; }
-  .book-cover-thumb { width: 56px; height: 82px; }
-  .history-book-cover, .active-loan-cover { width: 52px; height: 76px; }
-  .self-service-history-table .history-book-cover { width: 56px; height: 82px; }
+  .genre-detail-book-content { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: .75rem; }
+  .genre-book-cover { width: min(150px, 48vw); }
+  .genre-detail-book-info { width: 100%; }
+  .book-cover-cell { width: 90px; }
+  .book-cover-thumb { width: 68px; height: 102px; }
+  .history-book-cover, .active-loan-cover { width: 64px; height: 96px; }
+  .self-service-history-table .history-book-cover { width: 64px; height: 96px; }
 }
 
 /* ── SALAS ─────────────────────────────────────────────────── */

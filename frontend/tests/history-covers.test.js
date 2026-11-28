@@ -45,6 +45,7 @@ const loansSource = fs.readFileSync(path.join(__dirname, '../assets/js/pages/loa
 assert.match(loansSource, /history-book-cover/);
 
 const stylesheet = fs.readFileSync(path.join(__dirname, '../assets/css/main.css'), 'utf8');
-assert.match(stylesheet, /\.book-cover-thumb[^}]*width: 64px; height: 94px/);
-assert.match(stylesheet, /\.self-service-history-table \.history-book-cover \{ width: 64px; height: 94px; \}/);
+assert.match(stylesheet, /\.book-cover-thumb[^}]*width: 84px; height: 126px/);
+assert.match(stylesheet, /\.history-book-cover[^}]*width: 76px; height: 114px/);
+assert.match(stylesheet, /\.self-service-history-table \.history-book-cover \{ width: 76px; height: 114px; \}/);
 console.log('book covers are visible in student, self-service and loan histories');

@@ -382,7 +382,8 @@ async function deleteExemplar(bookId, exemplarCode) {
 function showExemplares(bookId) {
   const book = Store.bookById(bookId);
   if (!book) return;
-  Utils.el("modal-ex-title").textContent = `Exemplares — ${book.titulo||book.title}`;
+  const bookTitle = book.titulo || book.title || "Livro";
+  Utils.el("modal-ex-title").textContent = bookTitle;
 
   const loans   = Store.loans();
   const studs   = Store.students();
@@ -417,7 +418,18 @@ function showExemplares(bookId) {
     </div>`;
   }).join("");
 
-  Utils.el("exemplares-list").innerHTML = `<div class="exemplar-list">${html}</div>`;
+  const coverUrl = Utils.bookCoverUrl(book, "M");
+  Utils.el("exemplares-list").innerHTML = `
+    <div class="exemplares-book-summary">
+      <div class="exemplares-book-cover">
+        <i class="ti ti-book-2" aria-hidden="true"></i>
+        ${coverUrl ? `<img src="${coverUrl}" alt="Capa do livro" decoding="async">` : ""}
+      </div>
+      <p>${all.length} exemplar(es)</p>
+    </div>
+    <div class="exemplar-list">${html}</div>`;
+  const cover = Utils.el("exemplares-list").querySelector(".exemplares-book-cover img");
+  if (cover) cover.addEventListener("error", () => cover.remove(), { once: true });
   Utils.openModal("modal-exemplares");
 }
 

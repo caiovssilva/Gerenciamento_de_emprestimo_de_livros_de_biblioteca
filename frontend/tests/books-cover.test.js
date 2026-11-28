@@ -10,6 +10,7 @@ const getElement = (id) => {
       value: '',
       innerHTML: '',
       querySelectorAll: () => [],
+      querySelector: () => null,
     });
   }
   return elements.get(id);
@@ -19,7 +20,8 @@ const book = {
   isbn: '978-85-00000-00-0',
   titulo: 'Livro de teste',
   autor: 'Autora',
-  exemplares: 1,
+  exemplares: 2,
+  exemplares_meta: [{ code: '001' }, { code: '002' }],
 };
 const context = {
   API_BASE: 'https://library.test/api',
@@ -34,10 +36,13 @@ const context = {
       const isbn = String(item?.isbn || '').replace(/\D/g, '');
       return isbn ? `https://library.test/api/books/cover-image/${isbn}?size=${size}` : '';
     },
+    openModal: (id) => { context.openedModal = id; },
   },
   Store: {
     books: () => [book],
     loans: () => [],
+    students: () => [],
+    bookById: (id) => id === book.id ? book : undefined,
     genres: () => [],
   },
   isLibrarian: () => true,
@@ -56,10 +61,20 @@ vm.runInContext(
   fs.readFileSync(path.join(__dirname, '../assets/js/pages/books.js'), 'utf8'),
   context,
 );
+vm.runInContext('Utils.openModal = (id) => { openedModal = id; }', context);
 context.renderBooks();
 
 const html = getElement('books-tbody').innerHTML;
 assert.match(html, /library\.test\/api\/books\/cover-image\/9788500000000/);
 assert.match(html, /loading="lazy"/);
 assert.match(html, /book-cover-thumb/);
+context.showExemplares('book-1');
+const exemplarHtml = getElement('exemplares-list').innerHTML;
+assert.equal(getElement('modal-ex-title').textContent, 'Livro de teste');
+assert.equal(context.openedModal, 'modal-exemplares');
+assert.match(exemplarHtml, /exemplares-book-cover/);
+assert.match(exemplarHtml, /cover-image\/9788500000000/);
+assert.match(exemplarHtml, /#001/);
+assert.match(exemplarHtml, /#002/);
+assert.ok(exemplarHtml.indexOf('exemplares-book-summary') < exemplarHtml.indexOf('exemplar-list'));
 console.log('book catalog displays lazy-loaded ISBN cover thumbnails');

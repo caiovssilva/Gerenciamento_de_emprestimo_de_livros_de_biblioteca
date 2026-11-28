@@ -77,6 +77,8 @@ vm.runInContext(
   assert.match(detail, /Aluno/);
   assert.match(detail, /library\.test\/api\/books\/cover-image\/9788500000000/);
   assert.match(detail, /loading="lazy"/);
+  assert.ok(detail.indexOf('Livro de teste') < detail.indexOf('genre-book-cover'));
+  assert.ok(detail.indexOf('genre-book-cover') < detail.indexOf('exemplar-list'));
 
   await context.deleteExemplarFromGenre('book-1', '001');
   assert.equal(books[0].exemplares, 1);

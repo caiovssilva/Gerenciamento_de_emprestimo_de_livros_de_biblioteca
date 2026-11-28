@@ -5,7 +5,14 @@ const vm = require('node:vm');
 
 const elements = new Map();
 const getElement = (id) => {
-  if (!elements.has(id)) elements.set(id, { hidden: false, textContent: '', innerHTML: '' });
+  if (!elements.has(id)) {
+    elements.set(id, {
+      hidden: false,
+      textContent: '',
+      innerHTML: '',
+      querySelectorAll: () => [],
+    });
+  }
   return elements.get(id);
 };
 
@@ -13,6 +20,7 @@ let books = [{
   id: 'book-1',
   titulo: 'Livro de teste',
   autor: 'Autora',
+  isbn: '978-85-00000-00-0',
   genero_id: 'genre-1',
   exemplares: 2,
   exemplares_meta: [{ id: 'copy-1', code: '001' }, { id: 'copy-2', code: '002' }],
@@ -21,6 +29,10 @@ const loans = [{ livro_id: 'book-1', exemplar: '002', aluno_id: 'student-1', dev
 const context = {
   Utils: {
     el: getElement,
+    bookCoverUrl: (book, size = 'M') => {
+      const isbn = String(book?.isbn || '').replace(/\D/g, '');
+      return isbn ? `https://covers.openlibrary.org/b/isbn/${isbn}-${size}.jpg?default=false` : '';
+    },
     fmtDate: () => '01/01/2026',
     confirmDialog: async () => true,
     toast: () => {},
@@ -63,6 +75,8 @@ vm.runInContext(
   assert.match(detail, /#002/);
   assert.match(detail, /Indisponível/);
   assert.match(detail, /Aluno/);
+  assert.match(detail, /covers\.openlibrary\.org\/b\/isbn\/9788500000000-M\.jpg/);
+  assert.match(detail, /loading="lazy"/);
 
   await context.deleteExemplarFromGenre('book-1', '001');
   assert.equal(books[0].exemplares, 1);

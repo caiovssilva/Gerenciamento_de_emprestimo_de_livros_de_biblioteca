@@ -1606,9 +1606,22 @@ body.modal-open { overflow: hidden; }
 .genre-detail-book { background: var(--surface); border: 1px solid var(--border); border-radius: var(--rl); padding: 1rem; }
 .genre-detail-book h3 { margin: 0 0 .25rem; font-size: 16px; }
 .genre-detail-book p { margin: 0 0 .75rem; color: var(--muted); font-size: 13px; }
+.genre-detail-book-content { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 1rem; }
+.genre-book-cover { position: relative; width: 96px; aspect-ratio: 2 / 3; overflow: hidden; border-radius: 6px; background: var(--bg); }
+.genre-book-cover-placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 32px; }
+.genre-book-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.genre-detail-book-info { min-width: 0; }
 .genre-detail-book .exemplar-item { gap: .75rem; }
 .genre-detail-book .exemplar-item > div { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
 .genre-empty-state { padding: 1.5rem; text-align: center; color: var(--muted); background: var(--surface); border: 1px dashed var(--border); border-radius: var(--rl); }
+.book-cover-cell { width: 58px; }
+.book-cover-thumb { position: relative; display: grid; width: 38px; height: 56px; place-items: center; overflow: hidden; border-radius: 4px; color: var(--muted); background: var(--bg); font-size: 19px; }
+.book-cover-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+@media (max-width: 520px) {
+  .genre-detail-book { padding: .75rem; }
+  .genre-detail-book-content { grid-template-columns: 72px minmax(0, 1fr); gap: .75rem; }
+  .genre-book-cover { width: 72px; }
+}
 
 /* ── SALAS ─────────────────────────────────────────────────── */
 .room-bar-wrap {

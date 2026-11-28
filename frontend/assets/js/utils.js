@@ -60,6 +60,12 @@ const Utils = {
     };
   },
 
+  bookCoverUrl(book, size = "M") {
+    const isbn = String(book?.isbn || "").replace(/\D/g, "");
+    if (!isbn || !["S", "M", "L"].includes(size)) return "";
+    return `https://covers.openlibrary.org/b/isbn/${encodeURIComponent(isbn)}-${size}.jpg?default=false`;
+  },
+
   today: () => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;

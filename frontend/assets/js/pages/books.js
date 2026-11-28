@@ -66,7 +66,9 @@ function renderBooks() {
     const manageBtns = isLibrarian() ? "" : `
           <button class="btn btn-sm" title="Editar"          onclick="editBook('${b.id}')"><i class="ti ti-edit"></i></button>
           <button class="btn btn-sm btn-danger" title="Excluir" onclick="deleteBook('${b.id}')"><i class="ti ti-trash"></i></button>`;
+    const coverUrl = Utils.bookCoverUrl(b, "S");
     return `<tr>
+      <td class="book-cover-cell"><div class="book-cover-thumb"><i class="ti ti-book-2" aria-hidden="true"></i>${coverUrl ? `<img src="${coverUrl}" alt="" aria-hidden="true" loading="lazy" decoding="async">` : ""}</div></td>
       <td class="td-mono">${b.isbn||b.id.slice(0,8)}</td>
       <td><strong>${b.titulo||b.title}</strong></td>
       <td class="td-muted">${b.autor||b.author}</td>
@@ -83,6 +85,10 @@ function renderBooks() {
       </td>
     </tr>`;
   }).join("");
+
+  tbody.querySelectorAll(".book-cover-thumb img").forEach(image => {
+    image.addEventListener("error", () => image.remove(), { once: true });
+  });
 }
 
 function openAddBook() {

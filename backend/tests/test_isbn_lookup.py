@@ -702,6 +702,62 @@ def test_google_books_page_lookup_extracts_metadata_without_api_key(monkeypatch)
     assert requests[0][1] == "Google Books"
 
 
+def test_google_books_cover_lookup_extracts_safe_cover_url(monkeypatch):
+    response = io.BytesIO(b"""
+        <html><head>
+          <meta property="og:image" content="https://books.google.com/books/content?id=book-cover&amp;img=1">
+        </head></html>
+    """)
+    requests = []
+
+    def open_provider(request, source):
+        requests.append((request, source))
+        return response
+
+    monkeypatch.setattr(books, "_open_provider", open_provider)
+    books._COVER_CACHE.clear()
+    books._COVER_CACHE_TIMESTAMPS.clear()
+
+    result = books._google_books_cover_lookup("9788535714432")
+
+    assert result == "https://books.google.com/books/content?id=book-cover&img=1"
+    assert "vid=ISBN9788535714432" in requests[0][0].full_url
+    assert requests[0][1] == "Google Books"
+
+
+def test_google_books_cover_lookup_rejects_external_image_hosts(monkeypatch):
+    response = io.BytesIO(b"""
+        <html><head>
+          <meta property="og:image" content="https://attacker.example/image.jpg">
+        </head></html>
+    """)
+    monkeypatch.setattr(books, "_open_provider", lambda *_args: response)
+    books._COVER_CACHE.clear()
+    books._COVER_CACHE_TIMESTAMPS.clear()
+
+    with pytest.raises(LookupError, match="Capa não encontrada"):
+        books._google_books_cover_lookup("9788535714432")
+
+
+def test_book_cover_route_redirects_to_google_or_open_library(monkeypatch):
+    from app import app
+
+    monkeypatch.setattr(
+        books,
+        "_google_books_cover_lookup",
+        lambda _isbn: "https://books.google.com/books/content?id=book-cover",
+    )
+    client = app.test_client()
+
+    response = client.get("/api/books/cover/9788535714432")
+    invalid = client.get("/api/books/cover/9788535714433")
+
+    assert response.status_code == 302
+    assert response.headers["Location"] == "https://books.google.com/books/content?id=book-cover"
+    assert response.headers["Cache-Control"] == "public, max-age=86400"
+    assert invalid.status_code == 400
+
+
 def test_google_books_page_is_used_when_api_providers_are_unavailable(monkeypatch):
     def unavailable(provider):
         return lambda _isbn: (_ for _ in ()).throw(books._ProviderError(provider, "temporariamente indisponível"))

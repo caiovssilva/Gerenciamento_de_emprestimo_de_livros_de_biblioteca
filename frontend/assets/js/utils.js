@@ -63,7 +63,7 @@ const Utils = {
   bookCoverUrl(book, size = "M") {
     const isbn = String(book?.isbn || "").replace(/\D/g, "");
     if (!isbn || !["S", "M", "L"].includes(size)) return "";
-    return `https://covers.openlibrary.org/b/isbn/${encodeURIComponent(isbn)}-${size}.jpg?default=false`;
+    return `${API_BASE}/books/cover/${encodeURIComponent(isbn)}`;
   },
 
   today: () => {

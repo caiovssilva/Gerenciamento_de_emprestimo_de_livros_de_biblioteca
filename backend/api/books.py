@@ -11,10 +11,11 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from html.parser import HTMLParser
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from openai import OpenAI, OpenAIError
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, redirect
 from pathlib import Path
 from utils import get_client, sb_exec, new_id, today_str
 from api._helpers import read_json, write_json, table_ok, has_deleted_at, is_offline_error
@@ -29,6 +30,10 @@ _ISBN_CACHE: OrderedDict[str, dict] = OrderedDict()
 _ISBN_CACHE_TIMESTAMPS: dict[str, float] = {}
 _ISBN_CACHE_TTL_SECONDS = 15 * 60
 _ISBN_CACHE_MAX_SIZE = 128
+_COVER_CACHE: OrderedDict[str, str] = OrderedDict()
+_COVER_CACHE_TIMESTAMPS: dict[str, float] = {}
+_COVER_CACHE_TTL_SECONDS = 24 * 60 * 60
+_COVER_CACHE_MAX_SIZE = 256
 _PROVIDER_TIMEOUT_SECONDS = 6
 _PROVIDER_ATTEMPTS = 2
 _PROVIDER_RETRY_DELAY_SECONDS = 0.2
@@ -345,6 +350,7 @@ class _GoogleBooksPageParser(HTMLParser):
         super().__init__()
         self.title = ""
         self.description = ""
+        self.cover_url = ""
         self.metadata = {}
         self._row = None
         self._capture = None
@@ -353,10 +359,13 @@ class _GoogleBooksPageParser(HTMLParser):
         attributes = dict(attrs)
         if tag == "meta":
             name = (attributes.get("name") or "").lower()
+            property_name = (attributes.get("property") or "").lower()
             if name == "title":
                 self.title = attributes.get("content", "")
             elif name == "description":
                 self.description = attributes.get("content", "")
+            elif property_name == "og:image" or name == "image":
+                self.cover_url = attributes.get("content", "")
         elif tag == "tr" and "metadata_row" in (attributes.get("class") or "").split():
             self._row = {"label": "", "value": ""}
         elif tag == "td" and self._row is not None:
@@ -407,6 +416,49 @@ def _google_books_page_lookup(isbn: str) -> dict:
         "autor": author,
         "categorias": [item.strip() for item in re.split(r"[,;]", categories) if item.strip()],
     }
+
+
+def _google_books_cover_lookup(isbn: str) -> str:
+    normalized = _normalize_isbn(isbn)
+    _validate_isbn(normalized)
+    cached = _COVER_CACHE.get(normalized)
+    cached_at = _COVER_CACHE_TIMESTAMPS.get(normalized, 0)
+    if cached and time.monotonic() - cached_at < _COVER_CACHE_TTL_SECONDS:
+        _COVER_CACHE.move_to_end(normalized)
+        return cached
+    if cached:
+        _COVER_CACHE.pop(normalized, None)
+        _COVER_CACHE_TIMESTAMPS.pop(normalized, None)
+
+    request_obj = Request(
+        f"https://books.google.com/books?vid=ISBN{normalized}&hl=pt-BR",
+        headers={"Accept": "text/html", "User-Agent": "Mozilla/5.0"},
+    )
+    try:
+        with _open_provider(request_obj, "Google Books") as response:
+            parser = _GoogleBooksPageParser()
+            parser.feed(response.read().decode("utf-8", errors="replace"))
+    except (ValueError, TypeError, UnicodeError) as exc:
+        raise _ProviderError("Google Books", "A página do Google Books retornou uma resposta inválida.") from exc
+
+    cover_url = parser.cover_url.strip()
+    parsed_url = urlsplit(cover_url)
+    if (
+        parsed_url.scheme != "https"
+        or parsed_url.hostname != "books.google.com"
+        or not parsed_url.path.startswith("/books/content")
+        or parsed_url.username
+        or parsed_url.password
+    ):
+        raise LookupError("Capa não encontrada para este ISBN.")
+
+    _COVER_CACHE[normalized] = cover_url
+    _COVER_CACHE_TIMESTAMPS[normalized] = time.monotonic()
+    _COVER_CACHE.move_to_end(normalized)
+    while len(_COVER_CACHE) > _COVER_CACHE_MAX_SIZE:
+        expired_isbn, _ = _COVER_CACHE.popitem(last=False)
+        _COVER_CACHE_TIMESTAMPS.pop(expired_isbn, None)
+    return cover_url
 
 
 def _isbnsearch_lookup(isbn: str) -> dict:
@@ -809,6 +861,24 @@ def list_books():
         g = b.pop("generos", None) or {}
         b["genero_nome"] = g.get("nome",""); b["genero_cor"] = g.get("cor",""); b["genero_icone"] = g.get("icone","")
     return jsonify(books)
+
+
+@books_bp.route("/cover/<isbn>", methods=["GET"])
+def redirect_book_cover(isbn):
+    try:
+        normalized = _normalize_isbn(isbn)
+        _validate_isbn(normalized)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    try:
+        cover_url = _google_books_cover_lookup(normalized)
+    except (LookupError, _ProviderError):
+        cover_url = f"https://covers.openlibrary.org/b/isbn/{normalized}-S.jpg?default=false"
+
+    response = redirect(cover_url, code=302)
+    response.headers["Cache-Control"] = "public, max-age=86400"
+    return response
 
 
 @books_bp.route("/isbn-lookup", methods=["GET"])

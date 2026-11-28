@@ -141,8 +141,11 @@ turma. Também monta relatórios mensais e respostas CSV.
 
 ### Controle — `api/controle.py`
 
-Lê e grava as opções do Autoatendimento em
-[`data/self_service_settings.json`](./data/self_service_settings.json).
+Lê e grava as opções do Autoatendimento na tabela compartilhada
+`configuracoes_sistema` do Supabase. Em instalações antigas, importa as opções
+de [`data/self_service_settings.json`](./data/self_service_settings.json) na
+primeira leitura após executar a migration
+[`001_configuracoes_sistema.sql`](../database_migrations/001_configuracoes_sistema.sql).
 `enabled` liga o Autoatendimento; `allow_borrow`, `allow_return` e
 `allow_renew` controlam ações. `renewal_days` define o prazo em dias.
 

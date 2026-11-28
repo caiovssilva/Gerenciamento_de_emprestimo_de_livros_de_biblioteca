@@ -1,15 +1,20 @@
 """Configurações administrativas de permissões do Autoatendimento."""
+import logging
 from pathlib import Path
 
 from flask import Blueprint, jsonify, request, session
 
-from api._helpers import read_json, write_json
+from api._helpers import read_json
+import utils
 
 controle_bp = Blueprint("controle", __name__)
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 SELF_SERVICE_SETTINGS_FILE = DATA_DIR / "self_service_settings.json"
+SETTINGS_TABLE = "configuracoes_sistema"
+SETTINGS_KEY = "autoatendimento"
 DEFAULT_RENEWAL_DAYS = 7
 PERMISSION_KEYS = ("enabled", "allow_borrow", "allow_return", "allow_renew")
+logger = logging.getLogger(__name__)
 DEFAULT_SETTINGS = {
     "enabled": False,
     "allow_borrow": False,
@@ -19,8 +24,7 @@ DEFAULT_SETTINGS = {
 }
 
 
-def get_self_service_settings():
-    stored = read_json(SELF_SERVICE_SETTINGS_FILE)
+def _normalize_settings(stored):
     if not isinstance(stored, dict):
         stored = {}
     settings = {
@@ -35,6 +39,39 @@ def get_self_service_settings():
     return settings
 
 
+def _save_self_service_settings(settings):
+    utils.sb_exec(
+        utils.get_client()
+        .table(SETTINGS_TABLE)
+        .upsert(
+            {"chave": SETTINGS_KEY, "valor": settings},
+            on_conflict="chave",
+        )
+    )
+
+
+def get_self_service_settings():
+    try:
+        rows = utils.sb_exec(
+            utils.get_client()
+            .table(SETTINGS_TABLE)
+            .select("valor")
+            .eq("chave", SETTINGS_KEY)
+            .limit(1)
+        )
+        if rows:
+            return _normalize_settings(rows[0].get("valor"))
+
+        # Import settings saved by older versions once, then use the shared DB.
+        legacy_settings = _normalize_settings(read_json(SELF_SERVICE_SETTINGS_FILE))
+        _save_self_service_settings(legacy_settings)
+        return legacy_settings
+    except Exception as error:
+        logger.exception("Não foi possível carregar as configurações do Autoatendimento.")
+        message = "Não foi possível acessar as configurações compartilhadas do Autoatendimento."
+        raise RuntimeError(message) from error
+
+
 def self_service_operation_allowed(setting=None):
     settings = get_self_service_settings()
     return settings["enabled"] and (setting is None or settings[setting])
@@ -47,7 +84,10 @@ def librarian_operation_allowed(setting):
 @controle_bp.route("/autoatendimento", methods=["GET", "PUT"])
 def autoatendimento_settings():
     if request.method == "GET":
-        return jsonify(get_self_service_settings()), 200
+        try:
+            return jsonify(get_self_service_settings()), 200
+        except RuntimeError as error:
+            return jsonify({"error": str(error)}), 503
 
     if session.get("access_scope") != "staff_admin":
         return jsonify({"error": "Somente um administrador autenticado pode alterar essas configurações."}), 403
@@ -62,6 +102,9 @@ def autoatendimento_settings():
 
     settings = {key: body[key] for key in PERMISSION_KEYS}
     settings["renewal_days"] = renewal_days
-    if not write_json(SELF_SERVICE_SETTINGS_FILE, settings):
-        return jsonify({"error": "Não foi possível salvar as configurações do Autoatendimento."}), 500
+    try:
+        _save_self_service_settings(settings)
+    except Exception:
+        logger.exception("Não foi possível salvar as configurações do Autoatendimento.")
+        return jsonify({"error": "Não foi possível salvar as configurações compartilhadas do Autoatendimento."}), 503
     return jsonify(settings), 200

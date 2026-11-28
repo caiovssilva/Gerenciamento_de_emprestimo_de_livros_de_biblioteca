@@ -398,14 +398,12 @@ def self_service_history():
             })
         history.sort(key=lambda item: str(item.get("loan_date") or ""), reverse=True)
 
-        students = read_json(DATA_DIR / "alunos.json")
-        student = next((row for row in students if str(row.get("id")) == student_id), None)
-        if student is None:
-            try:
-                rows = sb_exec(sb.table("alunos").select("id,nome,turma,carteirinha").eq("id", student_id))
-                student = rows[0] if rows else {}
-            except Exception:
-                student = {}
+        student_rows = sb_exec(
+            sb.table("alunos")
+            .select("id,nome,turma,carteirinha")
+            .eq("id", student_id)
+        )
+        student = student_rows[0] if student_rows else {}
 
         return jsonify({
             "student": {

@@ -139,7 +139,13 @@ CREATE TABLE relatorios_mensais (
     gerado_por         VARCHAR(100) DEFAULT 'system'
 );
 
--- ── 8. RLS ───────────────────────────────────────────────────
+-- ── 8. CONFIGURAÇÕES COMPARTILHADAS ────────────────────────────
+CREATE TABLE IF NOT EXISTS configuracoes_sistema (
+    chave TEXT  PRIMARY KEY,
+    valor JSONB NOT NULL
+);
+
+-- ── 9. RLS ───────────────────────────────────────────────────
 ALTER TABLE salas              ENABLE ROW LEVEL SECURITY;
 ALTER TABLE generos            ENABLE ROW LEVEL SECURITY;
 ALTER TABLE livros             ENABLE ROW LEVEL SECURITY;
@@ -147,6 +153,7 @@ ALTER TABLE alunos             ENABLE ROW LEVEL SECURITY;
 ALTER TABLE emprestimos        ENABLE ROW LEVEL SECURITY;
 ALTER TABLE usuarios           ENABLE ROW LEVEL SECURITY;
 ALTER TABLE relatorios_mensais ENABLE ROW LEVEL SECURITY;
+ALTER TABLE configuracoes_sistema ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "salas_all"      ON salas              FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "generos_all"    ON generos            FOR ALL USING (true) WITH CHECK (true);
@@ -156,7 +163,7 @@ CREATE POLICY "emprestimos_all"ON emprestimos        FOR ALL USING (true) WITH C
 CREATE POLICY "relatorios_all" ON relatorios_mensais FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "usuarios_sel"   ON usuarios           FOR SELECT USING (true);
 
--- ── 9. VIEWS ─────────────────────────────────────────────────
+-- ── 10. VIEWS ────────────────────────────────────────────────
 CREATE OR REPLACE VIEW vw_emprestimos_ativos AS
 SELECT e.id, a.nome AS aluno, a.turma, a.carteirinha,
        l.titulo AS livro, l.autor, l.area,
@@ -187,7 +194,7 @@ LEFT JOIN generos     g ON g.id = l.genero_id
 GROUP BY l.id, g.nome, g.cor
 ORDER BY total_emprestimos DESC;
 
--- ── 10. DADOS DE EXEMPLO ─────────────────────────────────────
+-- ── 11. DADOS DE EXEMPLO ─────────────────────────────────────
 -- Salas
 INSERT INTO salas (nome, codigo, descricao, capacidade) VALUES
     ('Sala 1A', 'S1A', 'Primeiro ano turma A', 35),

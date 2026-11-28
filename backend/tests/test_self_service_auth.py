@@ -47,6 +47,16 @@ class FakeQuery:
 class FakeClient:
     def __init__(self, data):
         self.data = data
+        self.data.setdefault("configuracoes_sistema", [{
+            "chave": "autoatendimento",
+            "valor": {
+                "enabled": True,
+                "allow_borrow": True,
+                "allow_return": True,
+                "allow_renew": True,
+                "renewal_days": 7,
+            },
+        }])
 
     def table(self, name):
         return FakeQuery(self.data.get(name, []))
@@ -245,6 +255,7 @@ def test_self_service_card_lookup_normalizes_input_and_false_librarian_flag(monk
         }],
     })
     monkeypatch.setattr(auth_module, "get_client", lambda: client)
+    monkeypatch.setattr(utils, "get_client", lambda: client)
     monkeypatch.setitem(app.config, "SECRET_KEY", "test-secret-that-is-not-default")
 
     with app.test_client() as test_client:
@@ -264,6 +275,7 @@ def test_self_service_card_lookup_tolerates_card_formatting(monkeypatch):
         }],
     })
     monkeypatch.setattr(auth_module, "get_client", lambda: client)
+    monkeypatch.setattr(utils, "get_client", lambda: client)
     monkeypatch.setitem(app.config, "SECRET_KEY", "test-secret-that-is-not-default")
 
     with app.test_client() as test_client:

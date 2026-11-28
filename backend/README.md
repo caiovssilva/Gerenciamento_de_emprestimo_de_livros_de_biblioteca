@@ -151,6 +151,13 @@ Para compartilhar os mesmos dados entre a execução local e o Render, configure
 consulta atualizações periodicamente; eventos em tempo real são locais a cada
 processo. Projetos Supabase diferentes mantêm bases independentes.
 
+As configurações do Autoatendimento também são compartilhadas no Supabase.
+Em bancos já existentes, execute
+[`database_migrations/001_configuracoes_sistema.sql`](../database_migrations/001_configuracoes_sistema.sql)
+no SQL Editor antes de atualizar o backend. Na primeira leitura, as opções do
+arquivo legado `backend/data/self_service_settings.json` são importadas para a
+tabela compartilhada.
+
 ---
 
 ## Login

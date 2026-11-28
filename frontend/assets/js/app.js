@@ -7,6 +7,7 @@
 // Credenciais padrão para desenvolvimento são carregadas do backend de forma segura.
 
 let currentUser = null; // { role:'admin'|'librarian', login, name, student? }
+const SELF_SERVICE_PERMISSION_KEYS = ["enabled", "allow_borrow", "allow_return", "allow_renew"];
 let pendingLoan = { book:null, exemplar:null, student:null, exemplarId:null };
 let pendingDevolutionId = null;
 let pendingDevolutionStudentId = null;
@@ -135,10 +136,13 @@ function toggleTheme() {
 let _syncInFlight = false;
 let _lastSuccessfulSyncTs = 0;
 const SYNC_COOLDOWN_MS = 7000;
-const CROSS_INSTANCE_SYNC_INTERVAL_MS = 15000;
+const CROSS_INSTANCE_SYNC_INTERVAL_MS = 30000;
+const SELF_SERVICE_SETTINGS_SYNC_INTERVAL_MS = 15000;
 let _realtimeEventSource = null;
 let _crossInstanceSyncTimer = null;
 let _crossInstanceSyncInFlight = false;
+let _selfServiceSettingsSyncTimer = null;
+let _selfServiceSettingsSyncInFlight = false;
 
 function debounce(fn, wait = 120) {
   let timer = null;
@@ -461,15 +465,22 @@ function updateSelfServiceBorrowButton() {
 async function loadSelfServiceSettings() {
   const status = Utils.el("self-service-settings-status");
   try {
-    selfServiceSettings = await API.controle.selfServiceSettings();
+    const updatedSettings = await API.controle.selfServiceSettings();
+    const settingsChanged = [
+      ...SELF_SERVICE_PERMISSION_KEYS,
+      "renewal_days",
+    ].some(key => updatedSettings[key] !== selfServiceSettings[key]);
+    selfServiceSettings = updatedSettings;
     updateSelfServiceEntryButton();
     updateSelfServiceBorrowButton();
-    for (const key of ["enabled", "allow_borrow", "allow_return", "allow_renew"]) {
-      const input = Utils.el(`self-service-setting-${key}`);
-      if (input) input.checked = selfServiceSettings[key];
+    if (settingsChanged) {
+      for (const key of SELF_SERVICE_PERMISSION_KEYS) {
+        const input = Utils.el(`self-service-setting-${key}`);
+        if (input) input.checked = selfServiceSettings[key];
+      }
+      const daysInput = Utils.el("self-service-setting-renewal_days");
+      if (daysInput) daysInput.value = selfServiceSettings.renewal_days;
     }
-    const daysInput = Utils.el("self-service-setting-renewal_days");
-    if (daysInput) daysInput.value = selfServiceSettings.renewal_days;
     updateLoanDaysControl();
     if (status) status.textContent = "Controles carregados.";
     return selfServiceSettings;
@@ -482,13 +493,35 @@ async function loadSelfServiceSettings() {
   }
 }
 
+function setupSelfServiceSettingsSync() {
+  const refreshSettings = async () => {
+    if (document.hidden || _selfServiceSettingsSyncInFlight) return;
+    _selfServiceSettingsSyncInFlight = true;
+    try {
+      await loadSelfServiceSettings();
+    } finally {
+      _selfServiceSettingsSyncInFlight = false;
+    }
+  };
+
+  if (_selfServiceSettingsSyncTimer === null) {
+    _selfServiceSettingsSyncTimer = setInterval(
+      refreshSettings,
+      SELF_SERVICE_SETTINGS_SYNC_INTERVAL_MS,
+    );
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) refreshSettings();
+  });
+}
+
 async function saveSelfServiceSettings() {
   if (currentUser?.role !== "admin") {
     Utils.toast("Somente o administrador pode alterar esses controles.", "error");
     return;
   }
   const settings = {};
-  for (const key of ["enabled", "allow_borrow", "allow_return", "allow_renew"]) {
+  for (const key of SELF_SERVICE_PERMISSION_KEYS) {
     settings[key] = Utils.el(`self-service-setting-${key}`).checked;
   }
   settings.renewal_days = Number(Utils.el("self-service-setting-renewal_days").value);
@@ -503,6 +536,7 @@ async function saveSelfServiceSettings() {
   try {
     selfServiceSettings = await API.controle.updateSelfServiceSettings(settings);
     updateSelfServiceEntryButton();
+    updateSelfServiceBorrowButton();
     updateLoanDaysControl();
     if (status) status.textContent = "Controles salvos.";
     Utils.toast("Controles do Autoatendimento atualizados.", "success");
@@ -1790,6 +1824,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   await waitForDatabase();
   await loadSelfServiceSettings();
   setupRealtimeSync();
+  setupSelfServiceSettingsSync();
   setupCrossInstanceSync();
   loadSupabaseConfig?.().then((config) => {
     if (!config) {

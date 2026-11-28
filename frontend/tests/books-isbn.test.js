@@ -13,6 +13,7 @@ const elements = {
   'book-isbn-status': { textContent: '' },
 };
 
+let storedGenres = [{ id: 'genre-1', nome: 'Técnico / Didático' }];
 const context = {
   console,
   Utils: {
@@ -20,7 +21,8 @@ const context = {
     toast: () => {},
   },
   Store: {
-    genres: () => [{ id: 'genre-1', nome: 'Técnico / Didático' }],
+    genres: () => storedGenres,
+    setGenres: (genres) => { storedGenres = genres; },
   },
   API: {
     books: {
@@ -35,11 +37,13 @@ const context = {
             area: 'Geral',
           }
         : {
-            isbn: '9780000000002',
-            titulo: 'Segundo livro',
-            autor: 'Segundo autor',
-            categorias: [],
-            area: 'Literatura',
+            isbn,
+            titulo: isbn === '9780000000002' ? 'Segundo livro' : 'Livro de botânica',
+            autor: isbn === '9780000000002' ? 'Segundo autor' : 'Outra autora',
+            categorias: isbn === '9780000000002' ? [] : ['Botany'],
+            genero_id: isbn === '9780000000002' ? '' : 'genre-botany',
+            genero_nome: isbn === '9780000000002' ? '' : 'Botany',
+            area: isbn === '9780000000002' ? 'Literatura' : 'Biologia',
           },
     },
     qr: {
@@ -74,6 +78,15 @@ vm.runInContext(
   assert.strictEqual(elements['book-title'].value, 'Segundo livro');
   assert.strictEqual(elements['book-author'].value, 'Segundo autor');
   assert.strictEqual(elements['book-area'].value, 'Literatura');
+  assert.match(elements['book-genre'].innerHTML, /<option value="">Nenhum<\/option>/);
+  assert.match(elements['book-isbn-status'].textContent, /Nenhum gênero identificado/);
+
+  elements['book-genre'].value = '';
+  elements['book-isbn'].value = '978-85-00000-00-0';
+  await context.lookupBookIsbn();
+  assert.strictEqual(elements['book-genre'].value, 'genre-botany');
+  assert.ok(storedGenres.some(genre => genre.id === 'genre-botany' && genre.nome === 'Botany'));
+  assert.strictEqual(elements['book-isbn-status'].textContent, 'Gênero preenchido: Botany');
 
   context.scanBookIsbn();
   const scanned = await context.scanOptions.frameHandler('frame-data');

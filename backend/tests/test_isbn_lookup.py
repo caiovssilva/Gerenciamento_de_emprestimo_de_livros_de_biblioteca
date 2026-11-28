@@ -275,6 +275,61 @@ def test_isbn_lookup_matches_genre_from_supabase_without_local_json(monkeypatch)
     assert response.get_json()["genero_nome"] == "História"
 
 
+def test_unregistered_isbn_category_creates_and_returns_genre(monkeypatch):
+    inserted = []
+
+    class GenreQuery:
+        def __init__(self):
+            self.action = "select"
+            self.payload = None
+
+        def select(self, *_columns):
+            return self
+
+        def order(self, *_args, **_kwargs):
+            return self
+
+        def insert(self, payload):
+            self.action = "insert"
+            self.payload = payload
+            return self
+
+        def execute(self):
+            if self.action == "insert":
+                inserted.append(self.payload)
+                return [self.payload]
+            return [{"id": "genre-history", "nome": "História"}]
+
+    class Client:
+        def table(self, name):
+            assert name == "generos"
+            return GenreQuery()
+
+    monkeypatch.setattr(books, "get_client", Client)
+    monkeypatch.setattr(books, "sb_exec", lambda query: query.execute())
+    monkeypatch.setattr(books, "new_id", lambda: "genre-botany")
+
+    genre_id, genre_name = books._match_genre(["Botany"])
+
+    assert (genre_id, genre_name) == ("genre-botany", "Botany")
+    assert inserted == [{
+        "id": "genre-botany",
+        "nome": "Botany",
+        "icone": "ti-book",
+        "cor": "#6366f1",
+    }]
+
+
+def test_missing_isbn_categories_do_not_create_empty_genre(monkeypatch):
+    class Client:
+        def table(self, _name):
+            pytest.fail("Sem categoria, nenhuma consulta nem criação de gênero deve ocorrer")
+
+    monkeypatch.setattr(books, "get_client", Client)
+
+    assert books._match_genre([]) == ("", "")
+
+
 def test_route_scanner_uses_groq(monkeypatch):
     from app import app
     calls = []

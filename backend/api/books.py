@@ -537,7 +537,7 @@ def _isbndb_lookup(isbn: str) -> dict:
 
 
 def _match_genre(categories: list[str]) -> tuple[str, str]:
-    """Relaciona categorias externas a um gênero cadastrado no sistema."""
+    """Relaciona categorias externas a um gênero existente ou cria um gênero novo."""
     def normalize(value):
         without_accents = unicodedata.normalize("NFKD", str(value or ""))
         without_accents = "".join(char for char in without_accents if not unicodedata.combining(char))
@@ -553,6 +553,10 @@ def _match_genre(categories: list[str]) -> tuple[str, str]:
         "autoajuda": ["self help", "self improvement"],
         "tecnico didatico": ["textbook", "technical", "educational"],
     }
+    category_values = [str(category).strip() for category in categories or [] if str(category).strip()]
+    if not category_values:
+        return "", ""
+
     try:
         sb = get_client()
         genres = sb_exec(sb.table("generos").select("id,nome").order("nome"))
@@ -560,7 +564,7 @@ def _match_genre(categories: list[str]) -> tuple[str, str]:
         logger.debug("Não foi possível relacionar categorias do ISBN aos gêneros cadastrados: %s", error)
         genres = []
 
-    normalized_categories = [normalize(category) for category in categories or []]
+    normalized_categories = [normalize(category) for category in category_values]
     for genre in genres:
         genre_name = str(genre.get("nome") or "").strip()
         normalized_name = normalize(genre_name)
@@ -568,6 +572,28 @@ def _match_genre(categories: list[str]) -> tuple[str, str]:
         if any(category and (term in category or category in term)
                for category in normalized_categories for term in terms):
             return str(genre.get("id") or ""), genre_name
+
+    category_name = next(
+        (
+            re.sub(r"\s+", " ", str(category)).strip(" -:/")[:80]
+            for category in category_values
+            if re.sub(r"[^a-z0-9]+", "", normalize(category))
+        ),
+        "",
+    )
+    if category_name:
+        try:
+            genre = {
+                "id": new_id(),
+                "nome": category_name,
+                "icone": "ti-book",
+                "cor": "#6366f1",
+            }
+            rows = sb_exec(sb.table("generos").insert(genre))
+            created = rows[0] if rows else genre
+            return str(created.get("id") or genre["id"]), str(created.get("nome") or category_name)
+        except Exception as error:
+            logger.warning("Não foi possível cadastrar automaticamente o gênero %r: %s", category_name, error)
     return "", ""
 
 
@@ -618,6 +644,8 @@ def _lookup_isbn(isbn: str, use_groq: bool = False) -> dict:
     cached_at = _ISBN_CACHE_TIMESTAMPS.get(normalized, 0)
     if cached and time.monotonic() - cached_at < _ISBN_CACHE_TTL_SECONDS:
         _ISBN_CACHE.move_to_end(normalized)
+        if not cached.get("genero_id") and cached.get("categorias"):
+            cached["genero_id"], cached["genero_nome"] = _match_genre(cached["categorias"])
         return deepcopy(cached)
     if cached:
         _ISBN_CACHE.pop(normalized, None)

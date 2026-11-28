@@ -157,16 +157,30 @@ async function applyBookLookupResult(result, isbn) {
     await syncGenres();
   }
   const genreSelect = Utils.el("book-genre");
-  const currentGenre = genreSelect.value;
+  const genres = Store.genres();
+  if (result.genero_id && result.genero_nome
+      && !genres.some(genre => String(genre.id) === String(result.genero_id))) {
+    Store.setGenres([
+      ...genres,
+      {
+        id: result.genero_id,
+        nome: result.genero_nome,
+        icone: "ti-book",
+        cor: "#6366f1",
+      },
+    ]);
+  }
   _populateGenreSelect("book-genre");
   Utils.el("book-isbn").value = result.isbn || isbn;
   Utils.el("book-title").value = result.titulo || "";
   Utils.el("book-author").value = result.autor || "";
   Utils.el("book-area").value = result.area || "Geral";
-  if (!currentGenre && result.genero_id) genreSelect.value = result.genero_id;
-  Utils.el("book-isbn-status").textContent = result.categorias?.length
-    ? `Encontrado: ${result.categorias.join(", ")}`
-    : "Livro encontrado. Escolha o gênero manualmente, se necessário.";
+  if (result.genero_id) genreSelect.value = result.genero_id;
+  Utils.el("book-isbn-status").textContent = result.genero_nome
+    ? `Gênero preenchido: ${result.genero_nome}`
+    : result.categorias?.length
+      ? `Categoria encontrada: ${result.categorias.join(", ")}`
+      : "Nenhum gênero identificado. Você pode deixar como Nenhum ou escolher um gênero.";
   Utils.toast("Dados do livro preenchidos. Confira antes de salvar.", "success");
 }
 
@@ -269,7 +283,7 @@ function editBook(id) {
 function _populateGenreSelect(selId) {
   const sel = Utils.el(selId);
   if (!sel) return;
-  sel.innerHTML = '<option value="">— Sem gênero —</option>' +
+  sel.innerHTML = '<option value="">Nenhum</option>' +
     Store.genres().map(g=>`<option value="${g.id}">${g.nome}</option>`).join("");
 }
 

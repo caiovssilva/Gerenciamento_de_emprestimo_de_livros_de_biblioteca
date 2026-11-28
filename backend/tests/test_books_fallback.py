@@ -24,6 +24,58 @@ def test_list_books_does_not_fall_back_to_local_data_when_supabase_is_unavailabl
     assert error.value.code == 503
 
 
+def test_get_book_uses_plain_select_by_id_without_genre_relationship(monkeypatch):
+    book = {"id": "4b73b99a-a84f-4cd5-a59e-63831f4f2350", "titulo": "Livro existente"}
+
+    class Query:
+        def __init__(self):
+            self.filters = {}
+
+        def select(self, columns):
+            assert columns == "*"
+            return self
+
+        def eq(self, field, value):
+            self.filters[field] = value
+            return self
+
+        def contains(self, field, value):
+            self.filters[field] = value
+            return self
+
+    class Client:
+        def table(self, _name):
+            return Query()
+
+    def fake_sb_exec(query):
+        return [book] if query.filters.get("id") == book["id"] else []
+
+    monkeypatch.setattr(books_module, "get_client", lambda: Client())
+    monkeypatch.setattr(books_module, "sb_exec", fake_sb_exec)
+    monkeypatch.setattr(books_module, "read_json", lambda *_args: pytest.fail("Não deve ler JSON local"))
+
+    with app_module.app.test_request_context(f"/api/books/{book['id']}"):
+        response = books_module.get_book(book["id"])
+
+    assert response.status_code == 200
+    assert response.get_json()["id"] == book["id"]
+
+
+def test_get_book_reports_database_unavailable_without_local_fallback(monkeypatch):
+    monkeypatch.setattr(
+        books_module,
+        "get_client",
+        lambda: (_ for _ in ()).throw(ConnectionError("Supabase indisponível")),
+    )
+    monkeypatch.setattr(books_module, "read_json", lambda *_args: pytest.fail("Não deve ler JSON local"))
+
+    with app_module.app.test_request_context("/api/books/book-1"):
+        response, status = books_module.get_book("book-1")
+
+    assert status == 503
+    assert "banco" in response.get_json()["error"]
+
+
 def test_database_records_cannot_be_written_to_local_json_during_request(tmp_path):
     local_file = tmp_path / "alunos.json"
 

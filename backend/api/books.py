@@ -995,14 +995,17 @@ def lookup_isbn_from_image():
 
 @books_bp.route("/<book_id>", methods=["GET"])
 def get_book(book_id):
-    sb = get_client()
     try:
-        rows = sb_exec(sb.table("livros").select("*, generos(nome,cor,icone)").eq("id", book_id))
-        if not rows: rows = sb_exec(sb.table("livros").select("*, generos(nome,cor,icone)").eq("isbn", book_id))
-        if not rows: rows = sb_exec(sb.table("livros").select("*, generos(nome,cor,icone)").contains("exemplares_ids", [book_id]))
-    except:
-        all_b = read_json(BOOKS_FILE)
-        rows  = [b for b in all_b if b.get("id")==book_id or b.get("isbn")==book_id or book_id in (b.get("exemplares_ids") or [])]
+        sb = get_client()
+        query = sb.table("livros").select("*")
+        rows = sb_exec(query.eq("id", book_id))
+        if not rows:
+            rows = sb_exec(sb.table("livros").select("*").eq("isbn", book_id))
+        if not rows:
+            rows = sb_exec(sb.table("livros").select("*").contains("exemplares_ids", [book_id]))
+    except Exception as exc:
+        logger.warning("Falha ao consultar livro %s no Supabase: %s", book_id, exc)
+        return jsonify({"error": "Não foi possível consultar o livro no banco agora. Tente novamente."}), 503
     if not rows: return jsonify({"error": "Livro não encontrado"}), 404
     b = rows[0]; g = b.pop("generos", None) or {}
     b["genero_nome"] = g.get("nome",""); b["genero_cor"] = g.get("cor",""); b["genero_icone"] = g.get("icone","")

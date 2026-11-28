@@ -553,13 +553,12 @@ def _match_genre(categories: list[str]) -> tuple[str, str]:
         "autoajuda": ["self help", "self improvement"],
         "tecnico didatico": ["textbook", "technical", "educational"],
     }
-    genres = read_json(GENR_FILE)
-    if not genres:
-        try:
-            sb = get_client()
-            genres = sb_exec(sb.table("generos").select("id,nome").order("nome"))
-        except Exception:
-            genres = []
+    try:
+        sb = get_client()
+        genres = sb_exec(sb.table("generos").select("id,nome").order("nome"))
+    except Exception as error:
+        logger.debug("Não foi possível relacionar categorias do ISBN aos gêneros cadastrados: %s", error)
+        genres = []
 
     normalized_categories = [normalize(category) for category in categories or []]
     for genre in genres:

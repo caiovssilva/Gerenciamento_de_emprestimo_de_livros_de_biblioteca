@@ -231,6 +231,50 @@ def test_route_manual_does_not_call_groq(monkeypatch):
     assert response.status_code == 200
 
 
+def test_isbn_lookup_matches_genre_from_supabase_without_local_json(monkeypatch):
+    from app import app
+
+    complete = {
+        "isbn": "9788532511010",
+        "titulo": "Livro",
+        "autor": "Autor",
+        "categorias": ["History"],
+    }
+
+    class GenreQuery:
+        def select(self, *_columns):
+            return self
+
+        def order(self, *_args, **_kwargs):
+            return self
+
+        def execute(self):
+            return [{"id": "genre-history", "nome": "História"}]
+
+    class Client:
+        def table(self, name):
+            assert name == "generos"
+            return GenreQuery()
+
+    monkeypatch.setattr(books, "_google_books_lookup", lambda _isbn: complete)
+    monkeypatch.setattr(books, "_isbnsearch_lookup", lambda _isbn: complete)
+    monkeypatch.setattr(books, "_openlibrary_lookup", lambda _isbn: complete)
+    monkeypatch.setattr(books, "get_client", Client)
+    monkeypatch.setattr(books, "sb_exec", lambda query: query.execute())
+    monkeypatch.setattr(
+        books,
+        "read_json",
+        lambda _path: pytest.fail("A busca de ISBN não deve ler gêneros locais durante uma requisição"),
+    )
+
+    with app.test_client() as client:
+        response = client.get("/api/books/isbn-lookup?isbn=9788532511010&source=manual")
+
+    assert response.status_code == 200
+    assert response.get_json()["genero_id"] == "genre-history"
+    assert response.get_json()["genero_nome"] == "História"
+
+
 def test_route_scanner_uses_groq(monkeypatch):
     from app import app
     calls = []

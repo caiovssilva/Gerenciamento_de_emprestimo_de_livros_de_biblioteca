@@ -151,12 +151,27 @@ vm.runInContext(source, context);
 
 (async () => {
   let called = false;
+  let localFallbackCalls = 0;
+  context.API = {
+    qr: {
+      decode: async () => {
+        localFallbackCalls += 1;
+        return { primary: null };
+      },
+    },
+  };
   await context.window.QRScanner.start(null, (result) => {
     called = true;
     assert.strictEqual(result.primary, 'ABC123');
+  }, {
+    frameHandler: async () => {
+      localFallbackCalls += 1;
+      return null;
+    },
   });
 
   assert.strictEqual(called, true, 'O callback do scanner deveria ser executado após ler o QR');
+  assert.strictEqual(localFallbackCalls, 0, 'Um QR já lido localmente não deve chamar fallback remoto nem visão');
   assert.deepStrictEqual(modalEvents, ['open:cam-overlay', 'close:cam-overlay']);
   assert.strictEqual(focusApplications.length, 1, 'O scanner deveria tentar configurar o foco uma vez');
   assert.strictEqual(
@@ -197,6 +212,7 @@ vm.runInContext(source, context);
 
   nextMediaRequest = null;
   let detectedValue = 'FAST-QR';
+  let frameHandlerCalls = 0;
   windowStub.BarcodeDetector = class {
     async detect() {
       return [{ rawValue: detectedValue }];
@@ -208,9 +224,15 @@ vm.runInContext(source, context);
     nativeDetectorCalled = true;
     assert.strictEqual(result.primary, detectedValue);
     assert.strictEqual(result.source, 'client');
+  }, {
+    frameHandler: async () => {
+      frameHandlerCalls += 1;
+      return null;
+    },
   });
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.strictEqual(nativeDetectorCalled, true, 'O decodificador nativo deveria ler o QR');
+  assert.strictEqual(frameHandlerCalls, 0, 'A leitura local deve ocorrer antes de chamadas de visão/remotas');
   assert.strictEqual(imageDataReadCount, 0, 'O leitor nativo não deveria copiar pixels para o JavaScript');
   detectedValue = null;
   console.log('qr-scanner callback test passed');

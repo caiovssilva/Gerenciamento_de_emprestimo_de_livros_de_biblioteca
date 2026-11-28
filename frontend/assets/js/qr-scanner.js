@@ -4,9 +4,9 @@
  */
 const QRScanner = (() => {
   const JS_QR_URL = "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js";
-  const CAPTURE_INTERVAL_MS = 300;
+  const CAPTURE_INTERVAL_MS = 200;
   const READ_COOLDOWN_MS = 1800;
-  const SERVER_DECODE_INTERVAL_MS = 1000;
+  const SERVER_DECODE_INTERVAL_MS = 2500;
 
   let _stream = null;
   let _timer = null;
@@ -19,6 +19,7 @@ const QRScanner = (() => {
   let _decoding = false;
   let _retryAt = 0;
   let _barcodeDetector = null;
+  let _jsQrLoadPending = false;
   let _videoEl = null;
   let _canvasEl = null;
   let _statusEl = null;
@@ -197,7 +198,7 @@ const QRScanner = (() => {
       await _videoEl.play();
     }
     const track = _stream?.getVideoTracks?.()[0];
-    await _applySupportedFocus(track);
+    void _applySupportedFocus(track);
   }
 
   async function _startWithPreferredCamera() {
@@ -209,9 +210,9 @@ const QRScanner = (() => {
     }
 
     candidates.push(
-      { video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } },
-      { video: { facingMode: { ideal: "user" }, width: { ideal: 1280 }, height: { ideal: 720 } } },
-      { video: { width: { ideal: 1280 }, height: { ideal: 720 } } },
+      { video: { facingMode: { ideal: "environment" }, width: { ideal: 960 }, height: { ideal: 540 } } },
+      { video: { facingMode: { ideal: "user" }, width: { ideal: 960 }, height: { ideal: 540 } } },
+      { video: { width: { ideal: 960 }, height: { ideal: 540 } } },
       { video: true },
     );
 
@@ -256,10 +257,10 @@ const QRScanner = (() => {
 
   async function _capture() {
     const now = Date.now();
-    if (_decoding || now < _retryAt || now - _lastReadAt < READ_COOLDOWN_MS) return;
+    if (_decoding || now - _lastReadAt < READ_COOLDOWN_MS) return;
     if (!_videoEl || !_canvasEl || _videoEl.readyState < 2) return;
 
-    const maxEdge = 1280;
+    const maxEdge = 960;
     const scale = Math.min(1, maxEdge / Math.max(_videoEl.videoWidth, _videoEl.videoHeight));
     const width = Math.max(1, Math.round(_videoEl.videoWidth * scale));
     const height = Math.max(1, Math.round(_videoEl.videoHeight * scale));
@@ -270,62 +271,33 @@ const QRScanner = (() => {
     _canvasEl.height = height;
     ctx.drawImage(_videoEl, 0, 0, width, height);
 
-    if (_frameHandler && !_frameRequestActive && now >= _nextFrameAt) {
-      _frameRequestActive = true;
-      _nextFrameAt = now + _frameIntervalMs;
-      _decoding = true;
-      try {
-        const found = await _frameHandler(_canvasEl.toDataURL("image/jpeg", 0.72));
-        if (found?.disableVision) {
-          if (_statusEl) _statusEl.textContent = found.message || "Tentando leitura local...";
-          return;
-        }
-        if (found?.primary) {
-          _lastDecodedValue = found.primary;
-          _lastReadAt = Date.now();
-          _onFound(found);
-          return;
-        }
-        if (_statusEl) _statusEl.textContent = "Procurando ISBN...";
-      } catch (error) {
-        if (error?.name !== "AbortError" && _statusEl) {
-          _statusEl.textContent = "Procurando ISBN...";
-        }
-      } finally {
-        _frameRequestActive = false;
-        _decoding = false;
-      }
-    }
-
-    const detector = _getBarcodeDetector();
-    if (detector && typeof detector.detect === "function") {
-      _decoding = true;
-      try {
-        const detected = await detector.detect(_canvasEl);
-        if (detected?.length) {
-          const primary = String(detected[0].rawValue || detected[0].displayValue || "").trim();
-          if (primary && primary !== _lastDecodedValue) {
-            _lastDecodedValue = primary;
-            _lastReadAt = Date.now();
-            _onFound({ primary, type: "unknown", data: null, codes: [primary], source: "client" });
-            return;
+    let detector;
+    _decoding = true;
+    try {
+      detector = _getBarcodeDetector();
+      if (detector && typeof detector.detect === "function") {
+        try {
+          const detected = await detector.detect(_canvasEl);
+          if (detected?.length) {
+            const primary = String(detected[0].rawValue || detected[0].displayValue || "").trim();
+            if (primary && primary !== _lastDecodedValue) {
+              _lastDecodedValue = primary;
+              _lastReadAt = Date.now();
+              _onFound({ primary, type: "unknown", data: null, codes: [primary], source: "client" });
+              return;
+            }
           }
+        } catch (error) {
+          if (_statusEl) _statusEl.textContent = "Procurando código...";
+          console.debug("Leitor nativo indisponível neste quadro:", error);
         }
-      } catch {
-        _retryAt = Date.now() + 2500;
-        if (_statusEl) _statusEl.textContent = "Não consegui ler ainda. Aponte melhor o QR ou troque a câmera.";
-      } finally {
-        _decoding = false;
       }
-    }
 
-    const jsQr = typeof window.jsQR === "function" ? window.jsQR : null;
-    if (jsQr) {
-      _decoding = true;
-      try {
+      const jsQr = typeof window.jsQR === "function" ? window.jsQR : null;
+      if (jsQr) {
         const imageData = ctx.getImageData(0, 0, width, height);
         const result = jsQr(imageData.data, imageData.width, imageData.height, {
-          inversionAttempts: "attemptBoth",
+          inversionAttempts: "dontInvert",
         });
         if (result?.data) {
           const candidate = String(result.data).trim();
@@ -336,16 +308,49 @@ const QRScanner = (() => {
             return;
           }
         }
+      }
+    } catch (error) {
+      if (detector && _statusEl) {
+        _statusEl.textContent = "Não consegui ler ainda. Aponte melhor o código ou troque a câmera.";
+      }
+      console.debug("Falha na leitura local do código:", error);
+    } finally {
+      _decoding = false;
+    }
+
+    const container = _container;
+    if (_frameHandler && !_frameRequestActive && now >= _nextFrameAt) {
+      _frameRequestActive = true;
+      _nextFrameAt = now + _frameIntervalMs;
+      try {
+        const found = await _frameHandler(_canvasEl.toDataURL("image/jpeg", 0.72));
+        if (_container !== container) return;
+        if (found?.disableVision) {
+          if (_statusEl) _statusEl.textContent = found.message || "Tentando leitura local...";
+          return;
+        }
+        if (found?.primary) {
+          _lastDecodedValue = found.primary;
+          _lastReadAt = Date.now();
+          _onFound(found);
+          return;
+        }
+        if (_statusEl) _statusEl.textContent = "Procurando código...";
+      } catch (error) {
+        if (_container === container && error?.name !== "AbortError" && _statusEl) {
+          _statusEl.textContent = "Procurando código...";
+        }
       } finally {
-        _decoding = false;
+        _frameRequestActive = false;
       }
     }
 
+    if (_container !== container || _frameRequestActive || _jsQrLoadPending || now < _retryAt) return;
     // Fallback para EAN/ISBN em navegadores sem BarcodeDetector.
     if (typeof API !== "undefined" && API.qr?.decode && _canvasEl.toDataURL) {
       _decoding = true;
       try {
-        const result = await API.qr.decode(_canvasEl.toDataURL("image/jpeg", 0.92));
+        const result = await API.qr.decode(_canvasEl.toDataURL("image/jpeg", 0.8));
         const primary = String(result?.primary || "").trim();
         if (primary && primary !== _lastDecodedValue) {
           _lastDecodedValue = primary;
@@ -417,6 +422,7 @@ const QRScanner = (() => {
       _frameIntervalMs = 1000;
       _nextFrameAt = 0;
       _barcodeDetector = null;
+      _jsQrLoadPending = false;
       _videoEl = null;
       _canvasEl = null;
       _statusEl = null;
@@ -434,16 +440,19 @@ const QRScanner = (() => {
     async start(inputId, cb, options = {}) {
       if (_stream || _container) stop();
       if (!_getBarcodeDetector() && typeof window.jsQR !== "function") {
-        Utils.loadScript(JS_QR_URL).catch((error) => {
-          console.warn("Leitura QR local indisponível:", error);
-        });
+        _jsQrLoadPending = true;
+        Utils.loadScript(JS_QR_URL)
+          .catch((error) => {
+            console.warn("Leitura QR local indisponível:", error);
+          })
+          .finally(() => { _jsQrLoadPending = false; });
       }
       _inputId = inputId;
       _callback = cb;
       _frameHandler = typeof options.frameHandler === "function" ? options.frameHandler : null;
       _onStop = typeof options.onStop === "function" ? options.onStop : null;
       _onError = typeof options.onError === "function" ? options.onError : null;
-      _frameIntervalMs = Math.max(500, Number(options.frameIntervalMs) || 1000);
+      _frameIntervalMs = Math.max(1000, Number(options.frameIntervalMs) || 2000);
       _nextFrameAt = 0;
       _buildUI();
       const container = _container;

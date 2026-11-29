@@ -51,7 +51,7 @@ da versão atualmente publicada na documentação online.
   projeto; a tabela de versões locais está em 06.
 - ISBNdb retornou bloqueio HTTP 403 ao tentar consultar a documentação; não se
   afirma ter validado seus detalhes de autenticação com a documentação.
-- ISBNsearch é consumido via HTML scraping no código; não foi comprovado contrato
-  de API.
+- ISBNsearch não é consumido pelo código. A requisição do backend recebeu uma
+  tela de verificação de navegador; não foi comprovado contrato de API.
 - Não se consultou página de CVEs/vulnerabilidades e nenhuma vulnerabilidade de
   pacote é declarada neste relatório.

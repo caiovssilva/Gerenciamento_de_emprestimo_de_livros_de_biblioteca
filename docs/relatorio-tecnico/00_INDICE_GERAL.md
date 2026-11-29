@@ -36,6 +36,7 @@ Os documentos registram evidência observada, não uma certificação de seguran
 ## Fontes e síntese
 
 - [19 — Fontes e referências](19_FONTES_E_REFERENCIAS.md)
+- [20 — Registro de atividades de 29/11/2026](20_REGISTRO_DE_ATIVIDADES_2026-11-29.md)
 - [Relatório completo](RELATORIO_COMPLETO.md)
 - [Andamento da auditoria](../../ANDAMENTO_AUDITORIA.md)
 

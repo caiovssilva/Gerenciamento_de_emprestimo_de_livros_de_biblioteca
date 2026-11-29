@@ -19,7 +19,7 @@ flowchart LR
   Blueprints --> Client[utils/supabase_client.py]
   Client -->|Supabase SDK / PostgREST| Supabase[(Supabase PostgreSQL)]
   Blueprints -. fallback seletivo .-> JSON[backend/data/*.json]
-  Books[Consulta ISBN] -->|HTTPs| Sources[Google Books, Open Library, ISBNsearch, ISBNdb]
+  Books[Consulta ISBN] -->|HTTPS| Sources[Google Books, Open Library, ISBNdb opcional]
   Books -->|SDK OpenAI compatível| AI[Groq / OpenAI]
   Browser -->|CDN| FrontendCDN[Chart.js, jsQR, Tabler Icons, Google Fonts]
 ```

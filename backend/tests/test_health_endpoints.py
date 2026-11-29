@@ -8,13 +8,15 @@ from app import app
 import api.rooms as rooms_module
 
 
-def test_frontend_revalidates_html_and_caches_static_assets():
+def test_frontend_revalidates_html_and_code_assets():
     with app.test_client() as client:
         page = client.get("/")
         script = client.get("/assets/js/utils.js")
+        stylesheet = client.get("/assets/css/main.css")
 
     assert page.headers["Cache-Control"] == "no-cache, must-revalidate"
-    assert script.headers["Cache-Control"] == "public, max-age=3600"
+    assert script.headers["Cache-Control"] == "no-cache, must-revalidate"
+    assert stylesheet.headers["Cache-Control"] == "no-cache, must-revalidate"
 
 
 def test_health_stays_available_when_database_is_offline(monkeypatch):

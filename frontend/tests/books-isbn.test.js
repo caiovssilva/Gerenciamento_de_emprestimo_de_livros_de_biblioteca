@@ -12,13 +12,16 @@ const elements = {
   'book-genre': { value: '', innerHTML: '' },
   'book-isbn-status': { textContent: '' },
 };
+const toastMessages = [];
+let lookupError = null;
+let lookupResponse = null;
 
 let storedGenres = [{ id: 'genre-1', nome: 'Técnico / Didático' }];
 const context = {
   console,
   Utils: {
     el: (id) => elements[id],
-    toast: () => {},
+    toast: (message) => toastMessages.push(message),
   },
   Store: {
     genres: () => storedGenres,
@@ -26,8 +29,11 @@ const context = {
   },
   API: {
     books: {
-      lookupIsbn: async (isbn) => isbn === '9788576831303'
-        ? {
+      lookupIsbn: async (isbn) => {
+        if (lookupError) throw lookupError;
+        if (lookupResponse) return lookupResponse;
+        return isbn === '9788576831303'
+          ? {
             isbn: '9788576831303',
             titulo: 'Livro didático',
             autor: 'Autor da API',
@@ -44,7 +50,8 @@ const context = {
             genero_id: isbn === '9780000000002' ? '' : 'genre-botany',
             genero_nome: isbn === '9780000000002' ? '' : 'Botany',
             area: isbn === '9780000000002' ? 'Literatura' : 'Biologia',
-          },
+          }
+      },
     },
     qr: {
       decode: async (image) => {
@@ -87,6 +94,24 @@ vm.runInContext(
   assert.strictEqual(elements['book-genre'].value, 'genre-botany');
   assert.ok(storedGenres.some(genre => genre.id === 'genre-botany' && genre.nome === 'Botany'));
   assert.strictEqual(elements['book-isbn-status'].textContent, 'Gênero preenchido: Botany');
+
+  elements['book-isbn'].value = '9786553505148';
+  lookupResponse = { found: false, error: 'Livro não encontrado para este ISBN.' };
+  await context.lookupBookIsbn();
+  assert.match(elements['book-isbn-status'].textContent, /Nenhum registro encontrado/);
+  lookupResponse = null;
+
+  elements['book-isbn'].value = '9786553505148';
+  lookupError = Object.assign(new Error('Livro não encontrado para este ISBN.'), { status: 404 });
+  await context.lookupBookIsbn();
+  assert.match(elements['book-isbn-status'].textContent, /Nenhum registro encontrado/);
+  assert.match(toastMessages.at(-1), /preencher os dados manualmente/);
+
+  lookupError = Object.assign(new Error('Não foi possível consultar fontes de ISBN agora.'), { status: 502 });
+  await context.lookupBookIsbn();
+  assert.match(elements['book-isbn-status'].textContent, /fontes de ISBN estão indisponíveis/);
+  assert.match(toastMessages.at(-1), /Tente novamente mais tarde/);
+  lookupError = null;
 
   context.scanBookIsbn();
   const scanned = await context.scanOptions.frameHandler('frame-data');

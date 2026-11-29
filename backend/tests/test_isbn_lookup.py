@@ -57,7 +57,7 @@ def test_lookup_pipeline_handles_100_varied_valid_isbns(monkeypatch, sequence):
         "autor": f"Autor {sequence}",
         "categorias": ["Testes"],
     }
-    for provider in ("_google_books_lookup", "_isbnsearch_lookup", "_openlibrary_lookup"):
+    for provider in ("_google_books_lookup", "_openlibrary_lookup"):
         monkeypatch.setattr(books, provider, lambda _isbn, value=result: value)
     monkeypatch.setattr(books, "_match_genre", lambda _categories: ("", ""))
 
@@ -76,8 +76,8 @@ def test_fallback_complements_partial_data_and_caches_only_complete_result(monke
         calls.append("google")
         return {"isbn": "9788576831303", "titulo": "Livro", "autor": "", "categorias": []}
 
-    def isbnsearch(_isbn):
-        calls.append("isbnsearch")
+    def openlibrary_search(_isbn):
+        calls.append("openlibrary_search")
         return {"isbn": "9788576831303", "titulo": "", "autor": "Autora", "categorias": []}
 
     def openlibrary(_isbn):
@@ -85,14 +85,14 @@ def test_fallback_complements_partial_data_and_caches_only_complete_result(monke
         return {"isbn": "9788576831303", "titulo": "Livro", "autor": "", "categorias": ["History"]}
 
     monkeypatch.setattr(books, "_google_books_lookup", google)
-    monkeypatch.setattr(books, "_isbnsearch_lookup", isbnsearch)
+    monkeypatch.setattr(books, "_openlibrary_search_lookup", openlibrary_search)
     monkeypatch.setattr(books, "_openlibrary_lookup", openlibrary)
     monkeypatch.setattr(books, "_groq_lookup", lambda _isbn: (_ for _ in ()).throw(LookupError()))
     monkeypatch.setattr(books, "_match_genre", lambda categories: ("genre-id", "História"))
 
     result = books._lookup_isbn("978-85-7683-130-3")
 
-    assert sorted(calls) == ["google", "isbnsearch", "openlibrary"]
+    assert sorted(calls) == ["google", "openlibrary", "openlibrary_search"]
     assert result["titulo"] == "Livro"
     assert result["autor"] == "Autora"
     assert result["categorias"] == ["History"]
@@ -108,14 +108,14 @@ def test_complete_result_avoids_later_provider(monkeypatch):
         return {"isbn": "9788576831303", "titulo": "Livro", "autor": "Autora", "categorias": ["History"]}
 
     monkeypatch.setattr(books, "_google_books_lookup", provider)
-    monkeypatch.setattr(books, "_isbnsearch_lookup", lambda _isbn: calls.append("isbnsearch"))
+    monkeypatch.setattr(books, "_openlibrary_search_lookup", lambda _isbn: calls.append("openlibrary_search"))
     monkeypatch.setattr(books, "_openlibrary_lookup", lambda _isbn: calls.append("openlibrary"))
     monkeypatch.setattr(books, "_groq_lookup", lambda _isbn: (_ for _ in ()).throw(LookupError()))
     monkeypatch.setattr(books, "_match_genre", lambda categories: ("", ""))
 
     books._lookup_isbn("9788576831303")
 
-    assert sorted(calls) == ["google", "isbnsearch", "openlibrary"]
+    assert sorted(calls) == ["google", "openlibrary"]
 
 
 def test_temporary_provider_failure_is_retried_and_falls_back(monkeypatch):
@@ -125,12 +125,12 @@ def test_temporary_provider_failure_is_retried_and_falls_back(monkeypatch):
         calls.append("google")
         raise books._ProviderError("Google Books", "temporariamente indisponível")
 
-    def isbnsearch(_isbn):
-        calls.append("isbnsearch")
+    def openlibrary_search(_isbn):
+        calls.append("openlibrary_search")
         return {"isbn": "9788576831303", "titulo": "Livro", "autor": "Autora", "categorias": ["History"]}
 
     monkeypatch.setattr(books, "_google_books_lookup", failing_google)
-    monkeypatch.setattr(books, "_isbnsearch_lookup", isbnsearch)
+    monkeypatch.setattr(books, "_openlibrary_search_lookup", openlibrary_search)
     monkeypatch.setattr(books, "_openlibrary_lookup", lambda _isbn: calls.append("openlibrary"))
     monkeypatch.setattr(books.time, "sleep", lambda _seconds: None)
     monkeypatch.setattr(books, "_match_genre", lambda categories: ("", ""))
@@ -138,7 +138,7 @@ def test_temporary_provider_failure_is_retried_and_falls_back(monkeypatch):
     result = books._lookup_isbn("9788576831303")
 
     assert result["autor"] == "Autora"
-    assert sorted(calls) == ["google", "isbnsearch", "openlibrary"]
+    assert sorted(calls) == ["google", "openlibrary", "openlibrary_search"]
 
 
 def test_manual_lookup_does_not_call_groq(monkeypatch):
@@ -146,7 +146,7 @@ def test_manual_lookup_does_not_call_groq(monkeypatch):
     monkeypatch.setattr(books, "_google_books_lookup", lambda _isbn: {
         "isbn": "9788576831303", "titulo": "Livro", "autor": "Autora", "categorias": ["History"]
     })
-    monkeypatch.setattr(books, "_isbnsearch_lookup", lambda _isbn: {
+    monkeypatch.setattr(books, "_openlibrary_search_lookup", lambda _isbn: {
         "isbn": "9788576831303", "titulo": "", "autor": "", "categorias": []
     })
     monkeypatch.setattr(books, "_openlibrary_lookup", lambda _isbn: {
@@ -169,7 +169,7 @@ def test_groq_conflict_is_replaced_by_bibliographic_consensus(monkeypatch):
         "autor": "J. K. Rowling",
         "categorias": ["Fantasy"],
     }
-    for provider in ("_google_books_lookup", "_isbnsearch_lookup", "_openlibrary_lookup"):
+    for provider in ("_google_books_lookup", "_openlibrary_search_lookup", "_openlibrary_lookup"):
         monkeypatch.setattr(books, provider, lambda _isbn, value=bibliographic: value)
     monkeypatch.setattr(books, "_match_genre", lambda categories: ("", ""))
 
@@ -184,7 +184,7 @@ def test_groq_is_fallback_when_bibliographic_sources_find_nothing(monkeypatch):
     monkeypatch.setattr(books, "_groq_lookup", lambda _isbn: groq_result)
     not_found = lambda _isbn: (_ for _ in ()).throw(LookupError("não encontrado"))
     monkeypatch.setattr(books, "_google_books_lookup", not_found)
-    monkeypatch.setattr(books, "_isbnsearch_lookup", not_found)
+    monkeypatch.setattr(books, "_openlibrary_search_lookup", not_found)
     monkeypatch.setattr(books, "_openlibrary_lookup", not_found)
     monkeypatch.setattr(books, "_match_genre", lambda categories: ("", ""))
 
@@ -201,7 +201,7 @@ def test_bibliographic_sources_complete_fields_from_each_other(monkeypatch):
     monkeypatch.setattr(books, "_google_books_lookup", lambda _isbn: {
         "isbn": "9788532511010", "titulo": "Livro X", "autor": "", "categorias": []
     })
-    monkeypatch.setattr(books, "_isbnsearch_lookup", lambda _isbn: {
+    monkeypatch.setattr(books, "_openlibrary_search_lookup", lambda _isbn: {
         "isbn": "9788532511010", "titulo": "", "autor": "Autor X", "categorias": []
     })
     monkeypatch.setattr(books, "_openlibrary_lookup", lambda _isbn: {
@@ -221,7 +221,7 @@ def test_route_manual_does_not_call_groq(monkeypatch):
     monkeypatch.setattr(books, "_groq_lookup", lambda _isbn: pytest.fail("Groq não deve ser chamado no modo manual"))
     complete = {"isbn": "9788532511010", "titulo": "Livro", "autor": "Autor", "categorias": ["History"]}
     monkeypatch.setattr(books, "_google_books_lookup", lambda _isbn: complete)
-    monkeypatch.setattr(books, "_isbnsearch_lookup", lambda _isbn: complete)
+    monkeypatch.setattr(books, "_openlibrary_search_lookup", lambda _isbn: complete)
     monkeypatch.setattr(books, "_openlibrary_lookup", lambda _isbn: complete)
     monkeypatch.setattr(books, "_match_genre", lambda categories: ("", ""))
 
@@ -257,7 +257,7 @@ def test_isbn_lookup_matches_genre_from_supabase_without_local_json(monkeypatch)
             return GenreQuery()
 
     monkeypatch.setattr(books, "_google_books_lookup", lambda _isbn: complete)
-    monkeypatch.setattr(books, "_isbnsearch_lookup", lambda _isbn: complete)
+    monkeypatch.setattr(books, "_openlibrary_search_lookup", lambda _isbn: complete)
     monkeypatch.setattr(books, "_openlibrary_lookup", lambda _isbn: complete)
     monkeypatch.setattr(books, "get_client", Client)
     monkeypatch.setattr(books, "sb_exec", lambda query: query.execute())
@@ -341,7 +341,7 @@ def test_route_scanner_uses_groq(monkeypatch):
     monkeypatch.setattr(books, "_groq_lookup", groq)
     not_found = lambda _isbn: (_ for _ in ()).throw(LookupError("não encontrado"))
     monkeypatch.setattr(books, "_google_books_lookup", not_found)
-    monkeypatch.setattr(books, "_isbnsearch_lookup", not_found)
+    monkeypatch.setattr(books, "_openlibrary_search_lookup", not_found)
     monkeypatch.setattr(books, "_openlibrary_lookup", not_found)
     monkeypatch.setattr(books, "_match_genre", lambda categories: ("", ""))
 
@@ -355,24 +355,24 @@ def test_route_scanner_uses_groq(monkeypatch):
 def test_all_sources_receive_the_same_normalized_isbn(monkeypatch):
     received = []
     result = {"isbn": "9788532511010", "titulo": "Livro", "autor": "Autor", "categorias": ["History"]}
-    for provider in ("_groq_lookup", "_google_books_lookup", "_isbnsearch_lookup", "_openlibrary_lookup"):
+    for provider in ("_groq_lookup", "_google_books_lookup", "_openlibrary_lookup"):
         monkeypatch.setattr(books, provider, lambda isbn, value=result: (received.append(isbn) or value))
     monkeypatch.setattr(books, "_match_genre", lambda categories: ("", ""))
 
     books._lookup_isbn("978-8532511010", use_groq=True)
 
-    assert received == ["9788532511010"] * 4
+    assert received == ["9788532511010"] * 3
 
 
 def test_bibliographic_consensus_beats_google_priority(monkeypatch):
     monkeypatch.setattr(books, "_google_books_lookup", lambda _isbn: {
-        "isbn": "9788532511010", "titulo": "Livro A", "autor": "Autor", "categorias": []
+        "isbn": "9788532511010", "titulo": "Livro A", "autor": "", "categorias": []
     })
-    monkeypatch.setattr(books, "_isbnsearch_lookup", lambda _isbn: {
+    monkeypatch.setattr(books, "_openlibrary_search_lookup", lambda _isbn: {
         "isbn": "9788532511010", "titulo": "Livro B", "autor": "Autor", "categorias": []
     })
     monkeypatch.setattr(books, "_openlibrary_lookup", lambda _isbn: {
-        "isbn": "9788532511010", "titulo": "Livro B", "autor": "Autor", "categorias": []
+        "isbn": "9788532511010", "titulo": "Livro B", "autor": "", "categorias": []
     })
     monkeypatch.setattr(books, "_match_genre", lambda categories: ("", ""))
 
@@ -383,13 +383,13 @@ def test_bibliographic_consensus_beats_google_priority(monkeypatch):
 
 def test_google_priority_wins_without_bibliographic_consensus(monkeypatch):
     monkeypatch.setattr(books, "_google_books_lookup", lambda _isbn: {
-        "isbn": "9788532511010", "titulo": "Livro A", "autor": "Autor", "categorias": []
+        "isbn": "9788532511010", "titulo": "Livro A", "autor": "", "categorias": []
     })
-    monkeypatch.setattr(books, "_isbnsearch_lookup", lambda _isbn: {
+    monkeypatch.setattr(books, "_openlibrary_search_lookup", lambda _isbn: {
         "isbn": "9788532511010", "titulo": "Livro B", "autor": "Autor", "categorias": []
     })
     monkeypatch.setattr(books, "_openlibrary_lookup", lambda _isbn: {
-        "isbn": "9788532511010", "titulo": "", "autor": "Autor", "categorias": []
+        "isbn": "9788532511010", "titulo": "", "autor": "", "categorias": []
     })
     monkeypatch.setattr(books, "_match_genre", lambda categories: ("", ""))
 
@@ -529,12 +529,32 @@ def test_vision_endpoint_uses_normalized_isbn_without_metadata_groq(monkeypatch)
     assert response.get_json()["titulo"] == "Harry Potter e a Pedra Filosofal"
 
 
+def test_vision_endpoint_returns_no_result_without_http_error(monkeypatch):
+    monkeypatch.setattr(books, "_groq_isbn_from_image", lambda _image: {
+        "encontrado": True,
+        "isbn": "9788532511010",
+    })
+    monkeypatch.setattr(
+        books,
+        "_lookup_isbn",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(LookupError("Livro não encontrado para este ISBN.")),
+    )
+    from app import app
+
+    with app.test_client() as client:
+        response = client.post("/api/books/isbn-vision", json={"image": _vision_frame()})
+
+    assert response.status_code == 200
+    assert response.get_json()["encontrado"] is False
+    assert "não encontrado" in response.get_json()["error"]
+
+
 def test_manual_route_does_not_call_groq_vision(monkeypatch):
     from app import app
     monkeypatch.setattr(books, "_groq_isbn_from_image", lambda image: pytest.fail("Vision não deve ser usado no modo manual"))
     complete = {"isbn": "9788532511010", "titulo": "Livro", "autor": "Autor", "categorias": ["History"]}
     monkeypatch.setattr(books, "_google_books_lookup", lambda _isbn: complete)
-    monkeypatch.setattr(books, "_isbnsearch_lookup", lambda _isbn: complete)
+    monkeypatch.setattr(books, "_openlibrary_search_lookup", lambda _isbn: complete)
     monkeypatch.setattr(books, "_openlibrary_lookup", lambda _isbn: complete)
     monkeypatch.setattr(books, "_match_genre", lambda categories: ("", ""))
 
@@ -554,7 +574,7 @@ def test_groq_data_is_preserved_when_verification_sources_find_nothing(monkeypat
     monkeypatch.setattr(books, "_groq_lookup", lambda _isbn: groq_result)
     not_found = lambda _isbn: (_ for _ in ()).throw(LookupError("não encontrado"))
     monkeypatch.setattr(books, "_google_books_lookup", not_found)
-    monkeypatch.setattr(books, "_isbnsearch_lookup", not_found)
+    monkeypatch.setattr(books, "_openlibrary_search_lookup", not_found)
     monkeypatch.setattr(books, "_openlibrary_lookup", not_found)
     monkeypatch.setattr(books, "_match_genre", lambda categories: ("", ""))
 
@@ -568,33 +588,32 @@ def test_groq_data_is_preserved_when_verification_sources_find_nothing(monkeypat
 def test_all_not_found_providers_return_lookup_error(monkeypatch):
     not_found = lambda _isbn: (_ for _ in ()).throw(LookupError("não encontrado"))
     monkeypatch.setattr(books, "_google_books_lookup", not_found)
-    monkeypatch.setattr(books, "_isbnsearch_lookup", not_found)
+    monkeypatch.setattr(books, "_openlibrary_search_lookup", not_found)
     monkeypatch.setattr(books, "_openlibrary_lookup", not_found)
 
     with pytest.raises(LookupError):
         books._lookup_isbn("9788576831303")
 
 
-def test_isbn_lookup_returns_not_found_when_a_provider_responds_and_others_fail(monkeypatch):
+def test_isbn_lookup_reports_unavailable_when_a_provider_fails_and_others_find_nothing(monkeypatch):
     def unavailable(provider):
         return lambda _isbn: (_ for _ in ()).throw(books._ProviderError(provider, "temporariamente indisponível"))
 
     not_found = lambda _isbn: (_ for _ in ()).throw(LookupError("não encontrado"))
     monkeypatch.setattr(books, "_google_books_lookup", unavailable("Google Books"))
-    monkeypatch.setattr(books, "_isbnsearch_lookup", unavailable("ISBNsearch"))
+    monkeypatch.setattr(books, "_openlibrary_search_lookup", unavailable("Open Library Search"))
     monkeypatch.setattr(books, "_openlibrary_lookup", not_found)
 
-    with pytest.raises(LookupError, match="não encontrado"):
+    with pytest.raises(RuntimeError, match="fontes de ISBN"):
         books._lookup_isbn("9788576831303")
 
 
-def test_isbn_lookup_route_returns_not_found_for_partial_provider_outage(monkeypatch):
+def test_isbn_lookup_route_reports_unavailable_for_partial_provider_outage(monkeypatch):
     def unavailable(provider):
         return lambda _isbn: (_ for _ in ()).throw(books._ProviderError(provider, "temporariamente indisponível"))
 
     not_found = lambda _isbn: (_ for _ in ()).throw(LookupError("Livro não encontrado"))
     monkeypatch.setattr(books, "_google_books_lookup", unavailable("Google Books"))
-    monkeypatch.setattr(books, "_isbnsearch_lookup", unavailable("ISBNsearch"))
     monkeypatch.setattr(books, "_openlibrary_lookup", not_found)
     monkeypatch.setattr(books, "_openlibrary_search_lookup", not_found)
     from app import app
@@ -602,8 +621,8 @@ def test_isbn_lookup_route_returns_not_found_for_partial_provider_outage(monkeyp
     with app.test_client() as client:
         response = client.get("/api/books/isbn-lookup?isbn=9788576831303&source=manual")
 
-    assert response.status_code == 404
-    assert response.get_json()["error"] == "Livro não encontrado para este ISBN."
+    assert response.status_code == 502
+    assert response.get_json()["error"] == "Não foi possível consultar fontes de ISBN agora."
 
 
 def test_isbn_lookup_reports_unavailable_when_no_provider_responds(monkeypatch):
@@ -611,7 +630,6 @@ def test_isbn_lookup_reports_unavailable_when_no_provider_responds(monkeypatch):
         return lambda _isbn: (_ for _ in ()).throw(books._ProviderError(provider, "temporariamente indisponível"))
 
     monkeypatch.setattr(books, "_google_books_lookup", unavailable("Google Books"))
-    monkeypatch.setattr(books, "_isbnsearch_lookup", unavailable("ISBNsearch"))
     monkeypatch.setattr(books, "_openlibrary_lookup", unavailable("Open Library"))
     monkeypatch.setattr(books, "_google_books_page_lookup", unavailable("Google Books Page"))
     monkeypatch.setattr(books, "_openlibrary_search_lookup", unavailable("Open Library Search"))
@@ -620,10 +638,9 @@ def test_isbn_lookup_reports_unavailable_when_no_provider_responds(monkeypatch):
         books._lookup_isbn("9788576831303")
 
 
-def test_openlibrary_search_is_used_when_primary_sources_find_nothing(monkeypatch):
+def test_openlibrary_search_is_used_as_fallback_when_primary_sources_find_nothing(monkeypatch):
     not_found = lambda _isbn: (_ for _ in ()).throw(LookupError("não encontrado"))
     monkeypatch.setattr(books, "_google_books_lookup", not_found)
-    monkeypatch.setattr(books, "_isbnsearch_lookup", not_found)
     monkeypatch.setattr(books, "_openlibrary_lookup", not_found)
     monkeypatch.setattr(books, "_openlibrary_search_lookup", lambda _isbn: {
         "isbn": "9788576831303", "titulo": "Diário de um banana", "autor": "Jeff Kinney", "categorias": ["Fiction"]
@@ -703,11 +720,15 @@ def test_google_books_page_lookup_extracts_metadata_without_api_key(monkeypatch)
 
 
 def test_google_books_cover_lookup_extracts_safe_cover_url(monkeypatch):
-    response = io.BytesIO(b"""
-        <html><head>
-          <meta property="og:image" content="https://books.google.com/books/content?id=book-cover&amp;img=1">
-        </head></html>
-    """)
+    response = io.BytesIO(json.dumps({
+        "items": [{
+            "volumeInfo": {
+                "imageLinks": {
+                    "thumbnail": "https://books.google.com/books/content?id=book-cover&img=1",
+                },
+            },
+        }],
+    }).encode())
     requests = []
 
     def open_provider(request, source):
@@ -717,20 +738,24 @@ def test_google_books_cover_lookup_extracts_safe_cover_url(monkeypatch):
     monkeypatch.setattr(books, "_open_provider", open_provider)
     books._COVER_CACHE.clear()
     books._COVER_CACHE_TIMESTAMPS.clear()
+    monkeypatch.setenv("GOOGLE_BOOKS_API_KEY", "test-key")
 
     result = books._google_books_cover_lookup("9788535714432")
 
     assert result == "https://books.google.com/books/content?id=book-cover&img=1"
-    assert "vid=ISBN9788535714432" in requests[0][0].full_url
+    assert "q=isbn%3A9788535714432" in requests[0][0].full_url
+    assert "key=test-key" in requests[0][0].full_url
     assert requests[0][1] == "Google Books"
 
 
 def test_google_books_cover_lookup_rejects_external_image_hosts(monkeypatch):
-    response = io.BytesIO(b"""
-        <html><head>
-          <meta property="og:image" content="https://attacker.example/image.jpg">
-        </head></html>
-    """)
+    response = io.BytesIO(json.dumps({
+        "items": [{
+            "volumeInfo": {
+                "imageLinks": {"thumbnail": "https://attacker.example/image.jpg"},
+            },
+        }],
+    }).encode())
     monkeypatch.setattr(books, "_open_provider", lambda *_args: response)
     books._COVER_CACHE.clear()
     books._COVER_CACHE_TIMESTAMPS.clear()
@@ -756,10 +781,12 @@ def test_google_books_cover_lookup_by_title_extracts_safe_thumbnail(monkeypatch)
         return response
 
     monkeypatch.setattr(books, "_open_provider", open_provider)
+    monkeypatch.setenv("GOOGLE_BOOKS_API_KEY", "test-key")
     result = books._google_books_cover_lookup_by_title("Livro teste", "Autora")
 
     assert result == "https://books.google.com/books/content?id=book-cover&img=1"
     assert "intitle%3A%22Livro+teste%22+inauthor%3A%22Autora%22" in requests[0][0].full_url
+    assert "key=test-key" in requests[0][0].full_url
     assert requests[0][1] == "Google Books"
 
 
@@ -820,6 +847,38 @@ def test_download_book_cover_accepts_openlibrary_archive_redirect(monkeypatch):
 
     assert image == b"cover-image"
     assert content_type == "image/jpeg"
+
+
+def test_download_book_cover_rejects_google_books_placeholder(monkeypatch):
+    placeholder = b"google-books-placeholder"
+
+    class Response:
+        headers = {"Content-Type": "image/png"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def geturl(self):
+            return "https://books.google.com/books/content?id=placeholder"
+
+        def read(self, _limit):
+            return placeholder
+
+    monkeypatch.setattr(
+        books,
+        "_GOOGLE_BOOKS_PLACEHOLDER_SHA256",
+        books.hashlib.sha256(placeholder).hexdigest(),
+    )
+    monkeypatch.setattr(books, "_open_provider", lambda *_args: Response())
+
+    with pytest.raises(LookupError, match="Capa não encontrada"):
+        books._download_book_cover(
+            "https://books.google.com/books/content?id=placeholder",
+            "Google Books",
+        )
 
 
 def test_book_cover_by_title_route_returns_image_bytes(monkeypatch):
@@ -895,12 +954,37 @@ def test_book_cover_route_returns_image_bytes(monkeypatch):
     assert invalid.status_code == 400
 
 
+def test_missing_book_covers_return_no_content_instead_of_not_found(monkeypatch):
+    from app import app
+
+    monkeypatch.setattr(books, "_book_cover_image", lambda _isbn: None)
+    monkeypatch.setattr(
+        books,
+        "_google_books_cover_lookup_by_title",
+        lambda *_args: (_ for _ in ()).throw(LookupError("não encontrado")),
+    )
+    monkeypatch.setattr(
+        books,
+        "_openlibrary_cover_lookup_by_title",
+        lambda *_args: (_ for _ in ()).throw(LookupError("não encontrado")),
+    )
+
+    with app.test_client() as client:
+        isbn_response = client.get("/api/books/cover-image/9788535714432")
+        title_response = client.get("/api/books/cover-image/by-title?title=Livro")
+
+    assert isbn_response.status_code == 204
+    assert isbn_response.headers["Cache-Control"] == "public, max-age=300"
+    assert title_response.status_code == 204
+    assert title_response.headers["Cache-Control"] == "public, max-age=300"
+
+
 def test_google_books_page_is_used_when_api_providers_are_unavailable(monkeypatch):
     def unavailable(provider):
         return lambda _isbn: (_ for _ in ()).throw(books._ProviderError(provider, "temporariamente indisponível"))
 
     monkeypatch.setattr(books, "_google_books_lookup", unavailable("Google Books API"))
-    monkeypatch.setattr(books, "_isbnsearch_lookup", unavailable("ISBNsearch"))
+    monkeypatch.setattr(books, "_openlibrary_search_lookup", unavailable("Open Library Search"))
     monkeypatch.setattr(books, "_openlibrary_lookup", lambda _isbn: (_ for _ in ()).throw(LookupError("não encontrado")))
     monkeypatch.setattr(books, "_google_books_page_lookup", lambda isbn: {
         "isbn": isbn,
@@ -920,9 +1004,8 @@ def test_isbndb_is_used_as_fallback_when_configured(monkeypatch):
     monkeypatch.setenv("ISBNDB_API_KEY", "test-key")
     not_found = lambda _isbn: (_ for _ in ()).throw(LookupError("não encontrado"))
     monkeypatch.setattr(books, "_google_books_lookup", not_found)
-    monkeypatch.setattr(books, "_isbnsearch_lookup", not_found)
-    monkeypatch.setattr(books, "_openlibrary_lookup", not_found)
     monkeypatch.setattr(books, "_openlibrary_search_lookup", not_found)
+    monkeypatch.setattr(books, "_openlibrary_lookup", not_found)
     monkeypatch.setattr(books, "_isbndb_lookup", lambda _isbn: {
         "isbn": "9788576831303", "titulo": "Diário de um banana", "autor": "Jeff Kinney", "categorias": []
     })
@@ -968,5 +1051,6 @@ def test_route_distinguishes_invalid_and_not_found(monkeypatch):
         not_found = client.get("/api/books/isbn-lookup?isbn=9788576831303")
         invalid = client.get("/api/books/isbn-lookup?isbn=9788576831302")
 
-    assert not_found.status_code == 404
+    assert not_found.status_code == 200
+    assert not_found.get_json()["found"] is False
     assert invalid.status_code == 400

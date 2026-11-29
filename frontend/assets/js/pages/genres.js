@@ -101,9 +101,11 @@ function renderGenreDetails() {
 
   const students = new Map(Store.students().map(student => [String(student.id), student]));
   const canDelete = !isLibrarian();
+  const booksWithCovers = [];
   container.innerHTML = _genreDetailBooks.map(book => {
     const bookTitle = book.titulo || book.title || "Livro sem título";
-    const coverUrl = Utils.bookCoverUrl(book);
+    const hasCover = Boolean(Utils.bookCoverUrl(book) || Utils.bookCoverSearchUrl(book));
+    if (hasCover) booksWithCovers.push(book);
     const exemplars = Array.isArray(book.exemplares_meta) && book.exemplares_meta.length
       ? book.exemplares_meta
       : Array.from({ length: Number(book.exemplares || book.copies || 1) }, (_, index) => ({
@@ -135,7 +137,7 @@ function renderGenreDetails() {
       <div class="genre-detail-book-content">
         <div class="genre-book-cover">
           <div class="genre-book-cover-placeholder" aria-hidden="true"><i class="ti ti-book-2"></i></div>
-          ${coverUrl ? `<img src="${coverUrl}" alt="Capa de ${_genreEscapeHtml(bookTitle)}" loading="lazy" decoding="async">` : ""}
+          ${hasCover ? `<img alt="Capa de ${_genreEscapeHtml(bookTitle)}" loading="lazy" decoding="async">` : ""}
         </div>
         <div class="genre-detail-book-info">
           <p>${_genreEscapeHtml(book.autor || book.author || "Autor não informado")} · ${exemplars.length} exemplar(es)</p>
@@ -145,8 +147,8 @@ function renderGenreDetails() {
     </article>`;
   }).join("");
 
-  container.querySelectorAll(".genre-book-cover img").forEach(image => {
-    image.addEventListener("error", () => image.remove(), { once: true });
+  container.querySelectorAll(".genre-book-cover img").forEach((image, index) => {
+    Utils.loadBookCover(image, booksWithCovers[index]);
   });
 }
 

@@ -33,6 +33,8 @@ const context = {
       const isbn = String(book?.isbn || '').replace(/[^0-9Xx]/g, '').toUpperCase();
       return isbn ? `https://library.test/api/books/cover-image/${isbn}?size=${size}` : '';
     },
+    bookCoverSearchUrl: () => '',
+    loadBookCover: () => {},
     fmtDate: () => '01/01/2026',
     confirmDialog: async () => true,
     toast: () => {},
@@ -75,7 +77,7 @@ vm.runInContext(
   assert.match(detail, /#002/);
   assert.match(detail, /Indisponível/);
   assert.match(detail, /Aluno/);
-  assert.match(detail, /library\.test\/api\/books\/cover-image\/9788500000000/);
+  assert.doesNotMatch(detail, /<img[^>]+src=/);
   assert.match(detail, /loading="lazy"/);
   assert.ok(detail.indexOf('Livro de teste') < detail.indexOf('genre-book-cover'));
   assert.ok(detail.indexOf('genre-book-cover') < detail.indexOf('exemplar-list'));

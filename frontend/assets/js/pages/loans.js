@@ -45,6 +45,7 @@ function renderLoans() {
   }
   if (!loans.length) { tbody.innerHTML = Utils.emptyState("ti-transfer","Nenhum registro encontrado."); return; }
 
+  const booksWithCovers = [];
   tbody.innerHTML = page.items.map((l,i)=>{
     const b  = bookById.get(l.livro_id);
     const s  = studentById.get(l.aluno_id);
@@ -53,12 +54,13 @@ function renderLoans() {
     const action = st!=="returned" && isOperationAllowedForCurrentUser("allow_return")
       ? `<button class="btn btn-sm btn-success" onclick="openDevolution('${l.id}')"><i class="ti ti-check"></i>Devolver</button>`
       : "";
-    const coverUrl = b ? Utils.bookCoverUrl(b, "S") : "";
+    const hasCover = b && Boolean(Utils.bookCoverUrl(b, "S") || Utils.bookCoverSearchUrl(b));
+    if (hasCover) booksWithCovers.push(b);
     return `<tr>
       <td class="td-muted" style="font-size:11px;">${String(page.startIndex+i+1).padStart(3,"0")}</td>
       <td><strong>${s?.nome||s?.name||"—"}</strong></td>
       <td>${s?.turma||s?.class||"—"}</td>
-      <td><div class="history-book-cell"><div class="history-book-cover" aria-hidden="true"><i class="ti ti-book-2"></i>${coverUrl ? `<img src="${coverUrl}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : ""}</div><div class="history-book-text"><strong>${b?.titulo||b?.title||"—"}</strong><small>${b?.autor||b?.author||""}</small></div></div></td>
+      <td><div class="history-book-cell"><div class="history-book-cover" aria-hidden="true"><i class="ti ti-book-2"></i>${hasCover ? `<img alt="" loading="lazy" decoding="async">` : ""}</div><div class="history-book-text"><strong>${b?.titulo||b?.title||"—"}</strong><small>${b?.autor||b?.author||""}</small></div></div></td>
       <td class="td-mono">${l.exemplar?"#"+l.exemplar:"—"}</td>
       <td>${Utils.fmtDate(l.data_emprestimo)}</td>
       <td>${Utils.fmtDate(l.data_devolucao_prevista)}</td>
@@ -67,6 +69,9 @@ function renderLoans() {
     </tr>`;
   }).join("");
 
+  tbody.querySelectorAll(".history-book-cover img").forEach((image, index) => {
+    Utils.loadBookCover(image, booksWithCovers[index], "S");
+  });
 }
 
 function renderDashboard() {

@@ -14,6 +14,9 @@ const context = {
   window: { location: { origin: "https://library.example" } },
   fetch: async (url, options) => {
     calls.push({ url, options });
+    if (options.signal?.aborted) {
+      return Promise.reject(Object.assign(new Error("signal is aborted without reason"), { name: "AbortError" }));
+    }
     const response = responses.shift();
     return {
       ok: response.ok,
@@ -59,12 +62,27 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, "../assets/js/api.js"), "ut
 
   responses.push(
     { ok: false, status: 503, body: JSON.stringify({ error: "Database unavailable" }) },
-    { ok: true, status: 201, body: JSON.stringify({ id: "room-1" }) },
   );
   const writesBeforeRetry = calls.length;
   await assert.rejects(vm.runInContext('API.rooms.create({ nome: "Sala" })', context), /Database unavailable/);
   assert.strictEqual(calls.length - writesBeforeRetry, 1, "Gravações não devem ser repetidas automaticamente");
   assert.strictEqual(errors.length, 2, "falhas finais de leitura e gravação devem ser registradas");
+
+  responses.push(
+    { ok: true, status: 200, body: JSON.stringify({ found: false, error: "Livro não encontrado para este ISBN." }) },
+  );
+  const notFound = await vm.runInContext('API.books.lookupIsbn("9786553505148")', context);
+  assert.strictEqual(notFound.found, false);
+  assert.strictEqual(errors.length, 2, "ISBN sem metadados deve ser informado pela interface, sem ruído no console");
+
+  const controller = new AbortController();
+  controller.abort();
+  context.signal = controller.signal;
+  await assert.rejects(
+    vm.runInContext('API.books.lookupIsbnVision("image", "groq", signal)', context, { timeout: 1000 }),
+    /signal is aborted/,
+  );
+  assert.strictEqual(errors.length, 2, "requisições annuladas não são erros de API");
   console.log("api retry test passed");
 })().catch(error => {
   console.error(error);

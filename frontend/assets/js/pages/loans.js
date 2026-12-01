@@ -80,6 +80,7 @@ function renderDashboard() {
   const studs  = Store.students();
   const rooms  = Store.rooms();
   const active = Store.activeLoans();
+  const pendingReturns = active.filter((loan) => Utils.daysLeft(loan.data_devolucao_prevista) <= 2);
   const overdue= Store.overdueLoans();
   const total  = books.reduce((a,b)=>a+(b.exemplares||b.copies||1),0);
 
@@ -96,7 +97,7 @@ function renderDashboard() {
       const urgentLoans = studentLoans.filter((loan) => Utils.daysLeft(loan.data_devolucao_prevista) >= 0 && Utils.daysLeft(loan.data_devolucao_prevista) <= 2);
       return { student, studentLoans, overdueLoans, urgentLoans };
     })
-    .filter((item) => item.studentLoans.length)
+    .filter((item) => item.overdueLoans.length || item.urgentLoans.length)
     .sort((a, b) => {
       if (b.overdueLoans.length !== a.overdueLoans.length) return b.overdueLoans.length - a.overdueLoans.length;
       if (b.urgentLoans.length !== a.urgentLoans.length) return b.urgentLoans.length - a.urgentLoans.length;
@@ -108,19 +109,19 @@ function renderDashboard() {
   if (priorityPanel) {
     priorityPanel.innerHTML = priorityStudents.length
       ? `<div class="card" style="margin-bottom:1rem;"><div class="card-header"><h2><i class="ti ti-user-check" style="vertical-align:-2px;margin-right:6px;color:var(--amber);"></i>Alunos com atenção</h2></div><div class="card-body">${priorityStudents.map(({ student, overdueLoans, urgentLoans }) => {
-          const badge = overdueLoans.length ? `<span class="badge badge-red">${overdueLoans.length} atrasado(s)</span>` : urgentLoans.length ? `<span class="badge badge-amber">Vence em até 2 dias</span>` : `<span class="badge badge-green">Em dia</span>`;
+          const badge = overdueLoans.length ? `<span class="badge badge-red">${overdueLoans.length} atrasado(s)</span>` : `<span class="badge badge-amber">Vence em até 2 dias</span>`;
           return `<button class="btn" style="display:block;width:100%;text-align:left;margin-bottom:0.5rem;" onclick="showStudentHistory('${student.id}')"><strong>${student.nome || student.name}</strong><div style="font-size:0.85rem;color:var(--muted);margin-top:0.2rem;">${badge}</div></button>`;
         }).join("")}</div></div>`
-      : `<div class="card" style="margin-bottom:1rem;"><div class="card-header"><h2><i class="ti ti-user-check" style="vertical-align:-2px;margin-right:6px;color:var(--green);"></i>Alunos com atenção</h2></div><div class="card-body"><div class="empty-state"><i class="ti ti-mood-happy"></i><p>Nenhum aluno com empréstimo em risco no momento.</p></div></div></div>`;
+      : `<div class="card" style="margin-bottom:1rem;"><div class="card-header"><h2><i class="ti ti-user-check" style="vertical-align:-2px;margin-right:6px;color:var(--green);"></i>Alunos com atenção</h2></div><div class="card-body"><div class="empty-state"><i class="ti ti-mood-happy"></i><p>Nenhum aluno com devolução atrasada ou próxima do prazo.</p></div></div></div>`;
   }
 
   const tbody = Utils.el("dash-loans-tbody");
-  if (!active.length) {
-    tbody.innerHTML = `<tr><td colspan="9"><div class="empty-state"><i class="ti ti-mood-happy"></i><p>Nenhum empréstimo ativo. Tudo em dia!</p></div></td></tr>`;
+  if (!pendingReturns.length) {
+    tbody.innerHTML = `<tr><td colspan="9"><div class="empty-state"><i class="ti ti-mood-happy"></i><p>Nenhuma devolução atrasada ou próxima do prazo.</p></div></td></tr>`;
     return;
   }
 
-  const sorted = [...active].sort((a,b)=>a.data_devolucao_prevista.localeCompare(b.data_devolucao_prevista));
+  const sorted = [...pendingReturns].sort((a,b)=>a.data_devolucao_prevista.localeCompare(b.data_devolucao_prevista));
   tbody.innerHTML = sorted.map(l=>{
     const b  = books.find(x=>x.id===l.livro_id);
     const s  = studs.find(x=>x.id===l.aluno_id);

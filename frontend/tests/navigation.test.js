@@ -374,7 +374,18 @@ vm.runInContext(
   await context.syncAll();
   assert.strictEqual(syncOptions.length, 2, 'sincronizar salas não carrega gêneros sem necessidade');
   assert.strictEqual(syncOptions.every((options) => options.render === false), true);
-  assert.strictEqual(roomRenders, 1, 'o sync agregado renderiza apenas a página ativa');
+  assert.strictEqual(roomRenders, 2, 'a página ativa é redesenhada com dados principais e complementares');
+
+  let finishRooms;
+  roomRenders = 0;
+  context.syncData = async () => {};
+  context.syncRooms = async () => new Promise((resolve) => { finishRooms = resolve; });
+  const progressiveSync = context.syncAll();
+  await Promise.resolve();
+  assert.strictEqual(roomRenders, 1, 'os dados principais aparecem sem aguardar a consulta secundária');
+  finishRooms();
+  await progressiveSync;
+  assert.strictEqual(roomRenders, 2, 'a página recebe um segundo desenho após carregar salas');
 
   let crossInstanceSyncCalls = 0;
   context.syncAll = async (options) => {

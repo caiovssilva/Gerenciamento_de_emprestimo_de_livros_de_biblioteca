@@ -642,15 +642,22 @@ function improveFormAccessibility() {
 // ── Sync ──────────────────────────────────────────────────────────────
 async function syncAll({ force = false, render = true } = {}) {
   const activePage = Utils.qs(".page.active")?.id?.replace("page-", "") || "dashboard";
-  const syncs = [syncData({ force, render: false })];
+  const dataSync = syncData({ force, render: false });
+  const supplementarySyncs = [];
   if (["dashboard", "alunos", "salas"].includes(activePage)) {
-    syncs.push(syncRooms({ render: false }));
+    supplementarySyncs.push(syncRooms({ render: false }));
   }
   if (["livros", "generos"].includes(activePage)) {
-    syncs.push(syncGenres({ render: false }));
+    supplementarySyncs.push(syncGenres({ render: false }));
   }
-  await Promise.all(syncs);
+
+  await dataSync;
   if (render) _renderActivePage({ preserveLoanForm: force });
+
+  if (supplementarySyncs.length) {
+    await Promise.all(supplementarySyncs);
+    if (render) _renderActivePage({ preserveLoanForm: force });
+  }
 }
 
 function _renderActivePage({ preserveLoanForm = false } = {}) {
@@ -1905,7 +1912,6 @@ document.addEventListener("DOMContentLoaded", async () => {
         : `<span class="role-badge role-admin"><i class="ti ti-shield-check"></i>Administrador</span>`;
 
       _applyRolePermissions();
-      loadSelfServiceSettings();
       scheduleSessionTimeout();
       navigateTo(currentUser.role === "librarian" ? "emprestimo" : "dashboard");
       syncAll();

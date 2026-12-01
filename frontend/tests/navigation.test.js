@@ -390,6 +390,38 @@ vm.runInContext(
   context.crossInstanceSyncCallback();
   await new Promise((resolve) => setImmediate(resolve));
   assert.strictEqual(crossInstanceSyncCalls, 1, 'a sincronização não consulta a API em uma aba oculta');
+
+  context.document.hidden = false;
+  context.Utils.today = () => '2026-12-01';
+  context.Utils.toast = (message) => { context.lastToast = message; };
+  let refreshedBooks = 0;
+  let refreshedLoans = 0;
+  let bookLookupCount = 0;
+  const conflict = new Error('Nenhum exemplar disponível no momento');
+  conflict.status = 409;
+  context.API = {
+    books: { list: async () => { refreshedBooks += 1; return []; } },
+    loans: {
+      create: async () => { throw conflict; },
+      list: async () => { refreshedLoans += 1; return []; },
+    },
+  };
+  context.Store = {
+    setBooks: () => {},
+    setLoans: () => {},
+  };
+  context.lookupBook = () => { bookLookupCount += 1; };
+  vm.runInContext(
+    "currentUser = { role: 'admin', login: 'admin' }; pendingLoan = { book: { id: 'book-1' }, exemplar: '001', exemplarId: null, student: { id: 'student-1' } }",
+    context,
+  );
+  await context.confirmLoan();
+  assert.strictEqual(refreshedBooks, 1, 'um conflito atualiza o catálogo antes de nova seleção');
+  assert.strictEqual(refreshedLoans, 1, 'um conflito atualiza os empréstimos ativos');
+  assert.strictEqual(bookLookupCount, 1, 'a disponibilidade é recalculada após a atualização');
+  assert.strictEqual(vm.runInContext('pendingLoan.book', context), null, 'o livro antigo deixa de estar selecionado');
+  assert.strictEqual(vm.runInContext('pendingLoan.exemplar', context), null, 'o exemplar indisponível deixa de estar selecionado');
+  assert.match(context.lastToast, /disponibilidade mudou/);
 })().catch((error) => {
   console.error(error);
   process.exit(1);

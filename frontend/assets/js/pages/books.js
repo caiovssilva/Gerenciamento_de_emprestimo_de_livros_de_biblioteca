@@ -228,22 +228,7 @@ function scanBookIsbn() {
   }, {
     frameIntervalMs: 5000,
     onStop: () => visionController?.abort(),
-    frameHandler: async image => {
-      if (provider === "pyzbar") {
-        try {
-          const decoded = await API.qr.decode(image);
-          const isbn = _normalizeIsbn(decoded.primary);
-          if (![10, 13].includes(isbn.length)) return null;
-          return { primary: isbn, type: "book", data: null, source: "pyzbar" };
-        } catch (error) {
-          if (!visionErrorNotified) {
-            Utils.toast(error.message || "Não foi possível ler o código com pyzbar.", "error");
-            visionErrorNotified = true;
-          }
-          return null;
-        }
-      }
-
+    frameHandler: provider === "pyzbar" ? undefined : async image => {
       if (Date.now() < visionRetryAt) return null;
       visionController?.abort();
       visionController = new AbortController();

@@ -28,6 +28,7 @@ class FakeElement {
     this.readyState = 2;
     this.videoWidth = 640;
     this.videoHeight = 480;
+    this.toDataURL = () => 'frame-data';
     this.getContext = () => ({
       drawImage: () => {},
       getImageData: () => {
@@ -235,6 +236,33 @@ vm.runInContext(source, context);
   assert.strictEqual(frameHandlerCalls, 0, 'A leitura local deve ocorrer antes de chamadas de visão/remotas');
   assert.strictEqual(imageDataReadCount, 0, 'O leitor nativo não deveria copiar pixels para o JavaScript');
   detectedValue = null;
+  let redundantDecodeCalls = 0;
+  context.API.qr.decode = async () => {
+    redundantDecodeCalls += 1;
+    return { primary: null };
+  };
+  windowStub.BarcodeDetector = class {
+    async detect() {
+      return [];
+    }
+  };
+  await context.window.QRScanner.start(null, () => {});
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(
+    redundantDecodeCalls,
+    0,
+    'O fallback remoto não deve duplicar a leitura local quando BarcodeDetector está disponível',
+  );
+  context.window.QRScanner.stop();
+  windowStub.BarcodeDetector = undefined;
+  context.API.qr.decode = async () => ({ primary: 'REMOTE-ISBN', source: 'pyzbar' });
+  let serverFallbackValue = null;
+  await context.window.QRScanner.start(null, (result) => {
+    serverFallbackValue = result.primary;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(serverFallbackValue, 'REMOTE-ISBN', 'o fallback remoto continua ativo sem leitor nativo');
+  context.window.QRScanner.stop();
   console.log('qr-scanner callback test passed');
 })().catch((error) => {
   console.error(error);

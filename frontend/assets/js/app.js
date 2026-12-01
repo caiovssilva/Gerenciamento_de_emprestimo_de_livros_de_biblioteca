@@ -1231,7 +1231,27 @@ async function confirmLoan() {
     await syncData();
     Charts.refresh();
     renderLoanScanPanel();
-  } catch(e) { Utils.toast("Erro: "+e.message,"error"); }
+  } catch(e) {
+    if (e.status === 409) {
+      pendingLoan.book = null;
+      pendingLoan.exemplar = null;
+      pendingLoan.exemplarId = null;
+      try {
+        const [books, loans] = await Promise.all([API.books.list(), API.loans.list()]);
+        Store.setBooks(books);
+        Store.setLoans(loans);
+        lookupBook();
+        Utils.toast("A disponibilidade mudou. Os dados foram atualizados; confira os exemplares disponíveis.", "info");
+      } catch (refreshError) {
+        console.error("Falha ao atualizar empréstimos após conflito de disponibilidade:", refreshError);
+        const bookResult = Utils.el("book-result");
+        if (bookResult) bookResult.textContent = "Disponibilidade desatualizada. Atualize os dados antes de tentar novamente.";
+        Utils.toast("O exemplar não está disponível e não foi possível atualizar a lista.", "error");
+      }
+      return;
+    }
+    Utils.toast("Erro: "+e.message,"error");
+  }
 }
 
 function resetLoanForm() {

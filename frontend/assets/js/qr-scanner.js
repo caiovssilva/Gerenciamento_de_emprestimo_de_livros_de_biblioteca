@@ -6,7 +6,7 @@ const QRScanner = (() => {
   const JS_QR_URL = "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js";
   const CAPTURE_INTERVAL_MS = 200;
   const READ_COOLDOWN_MS = 1800;
-  const SERVER_DECODE_INTERVAL_MS = 2500;
+  const SERVER_DECODE_INTERVAL_MS = 1000;
 
   let _stream = null;
   let _timer = null;
@@ -210,9 +210,9 @@ const QRScanner = (() => {
     }
 
     candidates.push(
-      { video: { facingMode: { ideal: "environment" }, width: { ideal: 960 }, height: { ideal: 540 } } },
-      { video: { facingMode: { ideal: "user" }, width: { ideal: 960 }, height: { ideal: 540 } } },
-      { video: { width: { ideal: 960 }, height: { ideal: 540 } } },
+      { video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } },
+      { video: { facingMode: { ideal: "user" }, width: { ideal: 1280 }, height: { ideal: 720 } } },
+      { video: { width: { ideal: 1280 }, height: { ideal: 720 } } },
       { video: true },
     );
 
@@ -260,7 +260,7 @@ const QRScanner = (() => {
     if (_decoding || now - _lastReadAt < READ_COOLDOWN_MS) return;
     if (!_videoEl || !_canvasEl || _videoEl.readyState < 2) return;
 
-    const maxEdge = 960;
+    const maxEdge = 1280;
     const scale = Math.min(1, maxEdge / Math.max(_videoEl.videoWidth, _videoEl.videoHeight));
     const width = Math.max(1, Math.round(_videoEl.videoWidth * scale));
     const height = Math.max(1, Math.round(_videoEl.videoHeight * scale));
@@ -272,6 +272,7 @@ const QRScanner = (() => {
     ctx.drawImage(_videoEl, 0, 0, width, height);
 
     let detector;
+    let nativeDetectorFailed = false;
     _decoding = true;
     try {
       detector = _getBarcodeDetector();
@@ -288,6 +289,7 @@ const QRScanner = (() => {
             }
           }
         } catch (error) {
+          nativeDetectorFailed = true;
           if (_statusEl) _statusEl.textContent = "Procurando código...";
           console.debug("Leitor nativo indisponível neste quadro:", error);
         }
@@ -347,7 +349,8 @@ const QRScanner = (() => {
 
     if (_container !== container || _frameRequestActive || _jsQrLoadPending || now < _retryAt) return;
     // Fallback para EAN/ISBN em navegadores sem BarcodeDetector.
-    if (typeof API !== "undefined" && API.qr?.decode && _canvasEl.toDataURL) {
+    const needsServerDecode = !detector || typeof detector.detect !== "function" || nativeDetectorFailed;
+    if (needsServerDecode && typeof API !== "undefined" && API.qr?.decode && _canvasEl.toDataURL) {
       _decoding = true;
       try {
         const result = await API.qr.decode(_canvasEl.toDataURL("image/jpeg", 0.8));

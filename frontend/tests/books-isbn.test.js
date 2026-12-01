@@ -89,9 +89,11 @@ vm.runInContext(
   assert.strictEqual(elements['book-isbn-status'].textContent, 'Gênero preenchido: Botany');
 
   context.scanBookIsbn();
-  const scanned = await context.scanOptions.frameHandler('frame-data');
-  assert.strictEqual(scanned.primary, '9788576831303');
-  assert.strictEqual(scanned.source, 'pyzbar');
+  assert.strictEqual(
+    context.scanOptions.frameHandler,
+    undefined,
+    'pyzbar deve usar o fallback do scanner em vez de duplicar a chamada de decodificação',
+  );
   console.log('books ISBN form test passed');
 })().catch((error) => {
   console.error(error);

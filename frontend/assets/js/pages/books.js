@@ -235,6 +235,7 @@ function scanBookIsbn() {
     }
   }, {
     frameIntervalMs: 5000,
+    serverDecodeOnMiss: provider === "pyzbar",
     onStop: () => visionController?.abort(),
     frameHandler: provider === "pyzbar" ? undefined : async image => {
       if (Date.now() < visionRetryAt) return null;

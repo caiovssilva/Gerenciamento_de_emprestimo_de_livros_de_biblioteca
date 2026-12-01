@@ -14,6 +14,7 @@ class FakeQuery:
         self.loan = loan
         self.action = "select"
         self.payload = None
+        self.conditions = {}
 
     def select(self, *_columns):
         self.action = "select"
@@ -24,8 +25,15 @@ class FakeQuery:
         self.payload = payload
         return self
 
-    def eq(self, _field, value):
-        self.loan_id = value
+    def eq(self, field, value):
+        if field == "id":
+            self.loan_id = value
+        else:
+            self.conditions[field] = value
+        return self
+
+    def is_(self, field, value):
+        self.conditions[field] = None if value == "null" else value
         return self
 
 
@@ -37,7 +45,7 @@ class FakeSupabase:
         return FakeQuery(self.loan)
 
 
-def _call_return(monkeypatch, payload, trusted_self_service=False):
+def _call_return(monkeypatch, payload, trusted_self_service=False, update_conflict=False):
     loan = {
         "id": "loan-1",
         "livro_id": "book-1",
@@ -52,6 +60,8 @@ def _call_return(monkeypatch, payload, trusted_self_service=False):
         if query.action == "select":
             return [loan] if query.loan_id == loan["id"] else []
         if query.action == "update":
+            if update_conflict or any(loan.get(key) != value for key, value in query.conditions.items()):
+                return []
             loan.update(query.payload)
             return [loan]
         return []
@@ -96,6 +106,18 @@ def test_return_accepts_matching_exemplar_qr(monkeypatch):
     assert loan["devolvido_em"] == result["devolvido_em"]
 
 
+def test_return_conflicts_if_loan_changes_before_atomic_update(monkeypatch):
+    result, status, loan = _call_return(
+        monkeypatch,
+        {"exemplar_qr": "EXEMPLAR-book-1-EX-002-uuid"},
+        update_conflict=True,
+    )
+
+    assert status == 409
+    assert "alterado" in result["error"] or "devolvido" in result["error"]
+    assert loan["devolvido_em"] is None
+
+
 def test_return_accepts_authenticated_self_service_without_qr(monkeypatch):
     result, status, loan = _call_return(monkeypatch, {}, trusted_self_service=True)
 
@@ -127,7 +149,7 @@ def test_exemplar_match_normalizes_numeric_code_padding():
     )
 
 
-def _call_renew(monkeypatch, payload, trusted_self_service=False):
+def _call_renew(monkeypatch, payload, trusted_self_service=False, update_conflict=False):
     import api.controle as controle_module
 
     loan = {
@@ -146,6 +168,8 @@ def _call_renew(monkeypatch, payload, trusted_self_service=False):
         if query.action == "select":
             return [loan] if query.loan_id == loan["id"] else []
         if query.action == "update":
+            if update_conflict or any(loan.get(key) != value for key, value in query.conditions.items()):
+                return []
             loan.update(query.payload)
             return [loan]
         return []
@@ -181,6 +205,18 @@ def test_renew_accepts_matching_exemplar_qr(monkeypatch):
     assert status == 200
     assert result["renovacoes"] == 1
     assert loan["renovacoes"] == 1
+
+
+def test_renew_conflicts_if_loan_changes_before_atomic_update(monkeypatch):
+    result, status, loan = _call_renew(
+        monkeypatch,
+        {"exemplar_qr": "EXEMPLAR-book-1-EX-002-uuid"},
+        update_conflict=True,
+    )
+
+    assert status == 409
+    assert "alterado" in result["error"]
+    assert loan["renovacoes"] == 0
 
 
 def test_renew_accepts_authenticated_self_service_without_qr(monkeypatch):

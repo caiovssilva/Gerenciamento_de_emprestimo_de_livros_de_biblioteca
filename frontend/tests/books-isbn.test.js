@@ -119,6 +119,7 @@ vm.runInContext(
     undefined,
     'pyzbar deve usar o fallback do scanner em vez de duplicar a chamada de decodificação',
   );
+  assert.strictEqual(context.scanOptions.serverDecodeOnMiss, true, 'pyzbar deve ser tentado quando o leitor nativo não reconhecer o código');
   console.log('books ISBN form test passed');
 })().catch((error) => {
   console.error(error);

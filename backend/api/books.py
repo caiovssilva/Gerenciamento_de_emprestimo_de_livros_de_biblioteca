@@ -809,6 +809,10 @@ def _lookup_isbn(isbn: str, use_groq: bool = False) -> dict:
     with ThreadPoolExecutor(max_workers=len(providers_to_call)) as executor:
         responses = list(executor.map(call_provider, providers_to_call))
 
+    all_initial_providers_unavailable = bool(responses) and all(
+        isinstance(error, _ProviderError)
+        for _, _, error in responses
+    )
     bibliographic_results = []
     for provider_name, found, error in responses:
         if error:
@@ -830,7 +834,7 @@ def _lookup_isbn(isbn: str, use_groq: bool = False) -> dict:
     has_complete_metadata = any(
         result.get("titulo") and result.get("autor") for _, result in bibliographic_results
     )
-    if not has_complete_metadata:
+    if not has_complete_metadata and not all_initial_providers_unavailable:
         fallback_providers = [
             ("Google Books Page", _google_books_page_lookup),
             ("Open Library Search", _openlibrary_search_lookup),

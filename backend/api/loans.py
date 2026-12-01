@@ -222,7 +222,19 @@ def renew_loan(loan_id, trusted_self_service=False):
     renov_anterior = int(loan.get("renovacoes", 0) or 0)
     upd = {"data_devolucao_prevista": nova_data, "renovacoes": renov_anterior + 1}
 
-    try:    rows = sb_exec(sb.table("emprestimos").update(upd).eq("id",loan_id))
+    def renewal_update_query(include_renewal_count=True):
+        query = (
+            sb.table("emprestimos")
+            .update(upd)
+            .eq("id", loan_id)
+            .is_("devolvido_em", "null")
+            .eq("data_devolucao_prevista", base)
+        )
+        if include_renewal_count and "renovacoes" in upd:
+            query = query.eq("renovacoes", renov_anterior)
+        return query
+
+    try:    rows = sb_exec(renewal_update_query())
     except Exception as e:
         m=str(e).lower()
         if is_offline_error(e):
@@ -231,9 +243,12 @@ def renew_loan(loan_id, trusted_self_service=False):
                 if l.get("id")==loan_id: l.update(upd); res=l; break
             write_json(LOANS_FILE,ls); return jsonify(res or {**loan, **upd})
         if "renovacoes" in m:
-            upd.pop("renovacoes",None); rows=sb_exec(sb.table("emprestimos").update(upd).eq("id",loan_id))
+            upd.pop("renovacoes",None)
+            rows = sb_exec(renewal_update_query(include_renewal_count=False))
         else: raise
-    return jsonify(rows[0] if rows else {**loan, **upd})
+    if not rows:
+        return jsonify({"error":"Empréstimo alterado por outra operação. Atualize os dados e tente novamente."}),409
+    return jsonify(rows[0])
 
 
 @loans_bp.route("/<loan_id>/return", methods=["POST"])
@@ -261,7 +276,15 @@ def return_loan(loan_id, trusted_self_service=False):
             return jsonify({"error":"Este exemplar pertence a outro aluno."}),403
 
     upd = {"devolvido_em": body.get("devolvido_em") or today_str(), "observacao": body.get("observacao","") or ""}
-    try:    rows = sb_exec(sb.table("emprestimos").update(upd).eq("id",loan_id))
+    def active_return_update_query():
+        return (
+            sb.table("emprestimos")
+            .update(upd)
+            .eq("id", loan_id)
+            .is_("devolvido_em", "null")
+        )
+
+    try:    rows = sb_exec(active_return_update_query())
     except Exception as e:
         m=str(e).lower()
         if is_offline_error(e):
@@ -269,6 +292,10 @@ def return_loan(loan_id, trusted_self_service=False):
             for l in ls:
                 if l.get("id")==loan_id: l.update(upd); res=l; break
             write_json(LOANS_FILE,ls); return jsonify(res or upd)
-        if "observacao" in m: upd.pop("observacao",None); rows=sb_exec(sb.table("emprestimos").update(upd).eq("id",loan_id))
+        if "observacao" in m:
+            upd.pop("observacao",None)
+            rows = sb_exec(active_return_update_query())
         else: raise
-    return jsonify(rows[0] if rows else upd)
+    if not rows:
+        return jsonify({"error":"Empréstimo já foi devolvido ou alterado por outra operação."}),409
+    return jsonify(rows[0])

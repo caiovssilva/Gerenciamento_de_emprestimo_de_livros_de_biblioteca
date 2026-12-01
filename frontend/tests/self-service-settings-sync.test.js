@@ -68,7 +68,7 @@ context.updateLoanDaysControl = () => {};
   assert.strictEqual(settingsRequests, 2, 'settings refresh immediately when the app becomes visible');
 
   context.setupCrossInstanceSync();
-  assert.strictEqual(intervals[1].delay, 60000, 'background requests run infrequently to reduce mobile traffic');
+  assert.strictEqual(intervals[1].delay, 30000, 'shared data refreshes across instances every 30 seconds');
   console.log('self-service settings sync tests passed');
 })().catch(error => {
   console.error(error);

@@ -141,6 +141,27 @@ def test_temporary_provider_failure_is_retried_and_falls_back(monkeypatch):
     assert sorted(calls) == ["google", "openlibrary", "openlibrary_search"]
 
 
+def test_unavailable_primary_providers_skip_fallback_requests(monkeypatch):
+    unavailable = lambda source: (_ for _ in ()).throw(
+        books._ProviderError(source, "temporariamente indisponível")
+    )
+    monkeypatch.setattr(books, "_google_books_lookup", lambda _isbn: unavailable("Google Books"))
+    monkeypatch.setattr(books, "_openlibrary_lookup", lambda _isbn: unavailable("Open Library"))
+    monkeypatch.setattr(
+        books,
+        "_google_books_page_lookup",
+        lambda _isbn: pytest.fail("Não deve abrir uma segunda rodada após falha de todas as fontes"),
+    )
+    monkeypatch.setattr(
+        books,
+        "_openlibrary_search_lookup",
+        lambda _isbn: pytest.fail("Não deve abrir uma segunda rodada após falha de todas as fontes"),
+    )
+
+    with pytest.raises(RuntimeError, match="Não foi possível consultar fontes de ISBN"):
+        books._lookup_isbn("9788576831303")
+
+
 def test_manual_lookup_does_not_call_groq(monkeypatch):
     monkeypatch.setattr(books, "_groq_lookup", lambda _isbn: pytest.fail("Groq não deve ser usado no modo manual"))
     monkeypatch.setattr(books, "_google_books_lookup", lambda _isbn: {

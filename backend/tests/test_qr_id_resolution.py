@@ -12,6 +12,7 @@ import api.students as students_module
 import api.controle as controle_module
 import scanner.routes as scanner_module
 import utils
+from werkzeug.exceptions import HTTPException
 
 
 @pytest.fixture()
@@ -115,6 +116,20 @@ def test_resolve_qr_accepts_legacy_raw_exemplar_id(monkeypatch):
     assert resolved["data"]["id"] == "book-1"
     assert resolved["data"]["exemplar_code"] == "002"
     assert resolved["data"]["exemplar_id"] == exemplar_id
+
+
+def test_resolve_qr_propagates_database_unavailable_in_request(monkeypatch):
+    monkeypatch.setattr(
+        utils,
+        "get_client",
+        lambda: (_ for _ in ()).throw(ConnectionError("Supabase indisponível")),
+    )
+
+    with app.test_request_context("/api/qr/decode"):
+        with pytest.raises(HTTPException) as error:
+            scanner_module._resolve_qr("unknown-student-or-book")
+
+    assert error.value.code == 503
 
 
 def test_self_service_qr_decode_only_returns_registered_exemplar(monkeypatch, client):

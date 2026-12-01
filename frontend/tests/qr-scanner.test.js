@@ -254,6 +254,19 @@ vm.runInContext(source, context);
     'O fallback remoto não deve duplicar a leitura local quando BarcodeDetector está disponível',
   );
   context.window.QRScanner.stop();
+  let detectedBarcodeFallbacks = 0;
+  let barcodeFallbackValue = null;
+  context.API.qr.decode = async () => {
+    detectedBarcodeFallbacks += 1;
+    return { primary: '9788576831303', source: 'pyzbar' };
+  };
+  await context.window.QRScanner.start(null, (result) => {
+    barcodeFallbackValue = result.primary;
+  }, { serverDecodeOnMiss: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(detectedBarcodeFallbacks, 1, 'ISBN barcode uses server fallback if native decoder finds no value');
+  assert.strictEqual(barcodeFallbackValue, '9788576831303', 'server fallback returns the barcode result');
+  context.window.QRScanner.stop();
   windowStub.BarcodeDetector = undefined;
   context.API.qr.decode = async () => ({ primary: 'REMOTE-ISBN', source: 'pyzbar' });
   let serverFallbackValue = null;

@@ -71,6 +71,7 @@ def _decode_barcode_variants(frame):
     return []
 
 from flask import Blueprint, jsonify, request, send_file, session
+from werkzeug.exceptions import HTTPException
 
 qr_bp = Blueprint("qr", __name__)
 
@@ -303,6 +304,8 @@ def _resolve_qr(code: str) -> dict:
         if students:
             students[0]["is_librarian"] = bool(students[0].get("is_librarian", False))
             return {"type": "student", "data": students[0]}
+    except HTTPException:
+        raise
     except Exception:
         pass
 
@@ -320,6 +323,8 @@ def _resolve_qr(code: str) -> dict:
         if students:
             students[0]["is_librarian"] = bool(students[0].get("is_librarian", False))
             return {"type": "student", "data": students[0]}
+    except HTTPException:
+        raise
     except Exception:
         pass
 

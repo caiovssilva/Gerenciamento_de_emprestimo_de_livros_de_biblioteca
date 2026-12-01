@@ -394,7 +394,7 @@ vm.runInContext(
   };
   vm.runInContext("currentUser = { role: 'admin' }", context);
   context.setupCrossInstanceSync();
-  assert.strictEqual(context.crossInstanceSyncDelay, 60000);
+  assert.strictEqual(context.crossInstanceSyncDelay, 30000);
   context.crossInstanceSyncCallback();
   await new Promise((resolve) => setImmediate(resolve));
   assert.strictEqual(crossInstanceSyncCalls, 1, 'usuários autenticados sincronizam com a base compartilhada');

@@ -134,9 +134,11 @@ function toggleTheme() {
 }
 
 let _syncInFlight = false;
+let _syncPromise = null;
+let _forceSyncQueued = false;
 let _lastSuccessfulSyncTs = 0;
 const SYNC_COOLDOWN_MS = 7000;
-const CROSS_INSTANCE_SYNC_INTERVAL_MS = 60000;
+const CROSS_INSTANCE_SYNC_INTERVAL_MS = 30000;
 const SELF_SERVICE_SETTINGS_SYNC_INTERVAL_MS = 30000;
 let _realtimeEventSource = null;
 let _crossInstanceSyncTimer = null;
@@ -680,7 +682,10 @@ function _renderActivePage({ preserveLoanForm = false } = {}) {
 async function syncData({ force = false, render = true } = {}) {
   if (currentUser?.role === "self_service") return;
   if (document.hidden && !force) return;
-  if (_syncInFlight && !force) return;
+  if (_syncPromise) {
+    if (force) _forceSyncQueued = true;
+    return _syncPromise;
+  }
 
   const hasCachedData = !!(Store.books().length || Store.students().length || Store.loans().length);
   const elapsedSinceLastSync = Date.now() - _lastSuccessfulSyncTs;
@@ -689,37 +694,52 @@ async function syncData({ force = false, render = true } = {}) {
   }
 
   _syncInFlight = true;
-
-  const st = Utils.el("cloud-status");
-  if (st) st.innerHTML = `<i class="ti ti-loader" style="animation:spin 1s linear infinite;display:inline-block;"></i> Sincronizando...`;
-  try {
-    const results = await Promise.allSettled([
-      API.books.list(),
-      API.students.list(),
-      API.loans.list(),
-    ]);
-    const setters = [Store.setBooks, Store.setStudents, Store.setLoans];
-    const failures = [];
-    results.forEach((result, index) => {
-      if (result.status === "fulfilled") setters[index](result.value);
-      else failures.push(result.reason);
-    });
-    if (failures.length) {
-      if (st) st.innerHTML = `<span style="color:var(--amber)"><i class="ti ti-alert-triangle"></i> Alguns dados não puderam ser atualizados</span>`;
-      failures.forEach(error => console.warn("Sincronização de dados interrompida:", error.message));
-      if (render) _renderActivePage();
-      return;
+  _forceSyncQueued = false;
+  let syncPromise;
+  syncPromise = Promise.resolve().then(async () => {
+    try {
+      while (true) {
+        const st = Utils.el("cloud-status");
+        if (st) st.innerHTML = `<i class="ti ti-loader" style="animation:spin 1s linear infinite;display:inline-block;"></i> Sincronizando...`;
+        try {
+          const results = await Promise.allSettled([
+            API.books.list(),
+            API.students.list(),
+            API.loans.list(),
+          ]);
+          const setters = [Store.setBooks, Store.setStudents, Store.setLoans];
+          const failures = [];
+          results.forEach((result, index) => {
+            if (result.status === "fulfilled") setters[index](result.value);
+            else failures.push(result.reason);
+          });
+          if (failures.length) {
+            if (st) st.innerHTML = `<span style="color:var(--amber)"><i class="ti ti-alert-triangle"></i> Alguns dados não puderam ser atualizados</span>`;
+            failures.forEach(error => console.warn("Sincronização de dados interrompida:", error.message));
+            if (render) _renderActivePage();
+          } else {
+            _lastSuccessfulSyncTs = Date.now();
+            if (st) st.innerHTML = `<span style="color:var(--green)"><i class="ti ti-cloud-check"></i> Conectado — ${new Date().toLocaleTimeString("pt-BR")}</span>`;
+            if (render) _renderActivePage();
+          }
+        } catch (error) {
+          if (st) st.innerHTML = `<span style="color:var(--amber)"><i class="ti ti-alert-triangle"></i> Banco indisponível — aguardando reconexão</span>`;
+          console.warn("Sincronização de dados interrompida:", error.message);
+          if (render) _renderActivePage();
+        }
+        const shouldSyncAgain = _forceSyncQueued;
+        _forceSyncQueued = false;
+        if (!shouldSyncAgain) break;
+      }
+    } finally {
+      if (_syncPromise === syncPromise) {
+        _syncPromise = null;
+        _syncInFlight = false;
+      }
     }
-    _lastSuccessfulSyncTs = Date.now();
-    if (st) st.innerHTML = `<span style="color:var(--green)"><i class="ti ti-cloud-check"></i> Conectado — ${new Date().toLocaleTimeString("pt-BR")}</span>`;
-    if (render) _renderActivePage();
-  } catch (error) {
-    if (st) st.innerHTML = `<span style="color:var(--amber)"><i class="ti ti-alert-triangle"></i> Banco indisponível — aguardando reconexão</span>`;
-    console.warn("Sincronização de dados interrompida:", error.message);
-    if (render) _renderActivePage();
-  } finally {
-    _syncInFlight = false;
-  }
+  });
+  _syncPromise = syncPromise;
+  return syncPromise;
 }
 
 // ── Navegação ─────────────────────────────────────────────────────────

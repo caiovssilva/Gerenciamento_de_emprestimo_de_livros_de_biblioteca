@@ -33,6 +33,7 @@ const QRScanner = (() => {
   let _onError = null;
   let _frameRequestActive = false;
   let _frameIntervalMs = 1000;
+  let _serverDecodeOnMiss = false;
   let _nextFrameAt = 0;
   let _stopping = false;
 
@@ -349,7 +350,10 @@ const QRScanner = (() => {
 
     if (_container !== container || _frameRequestActive || _jsQrLoadPending || now < _retryAt) return;
     // Fallback para EAN/ISBN em navegadores sem BarcodeDetector.
-    const needsServerDecode = !detector || typeof detector.detect !== "function" || nativeDetectorFailed;
+    const needsServerDecode = _serverDecodeOnMiss
+      || !detector
+      || typeof detector.detect !== "function"
+      || nativeDetectorFailed;
     if (needsServerDecode && typeof API !== "undefined" && API.qr?.decode && _canvasEl.toDataURL) {
       _decoding = true;
       try {
@@ -423,6 +427,7 @@ const QRScanner = (() => {
       _onStop = null;
       _frameRequestActive = false;
       _frameIntervalMs = 1000;
+      _serverDecodeOnMiss = false;
       _nextFrameAt = 0;
       _barcodeDetector = null;
       _jsQrLoadPending = false;
@@ -456,6 +461,7 @@ const QRScanner = (() => {
       _onStop = typeof options.onStop === "function" ? options.onStop : null;
       _onError = typeof options.onError === "function" ? options.onError : null;
       _frameIntervalMs = Math.max(1000, Number(options.frameIntervalMs) || 2000);
+      _serverDecodeOnMiss = options.serverDecodeOnMiss === true;
       _nextFrameAt = 0;
       _buildUI();
       const container = _container;

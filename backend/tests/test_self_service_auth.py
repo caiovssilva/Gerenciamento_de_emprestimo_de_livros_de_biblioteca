@@ -579,6 +579,9 @@ def test_renewal_ignores_client_days_and_uses_admin_setting(monkeypatch):
         def eq(self, *_args):
             return self
 
+        def is_(self, *_args):
+            return self
+
     class Client:
         def table(self, _name):
             return Query()

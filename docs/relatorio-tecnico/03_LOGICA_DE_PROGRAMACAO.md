@@ -52,11 +52,13 @@ atualiza `devolvido_em`; os dois fluxos fazem leitura e update separados.
 ## Consulta ISBN
 
 `_lookup_isbn()` normaliza e valida checksum do ISBN, verifica cache em memória
-(TTL de 15 minutos, até 128 entradas) e consulta Google Books, ISBNsearch e Open
-Library em paralelo com `ThreadPoolExecutor`. Quando não há metadados completos,
-consulta página HTML do Google Books e busca Open Library; ISBNdb só entra se
-`ISBNDB_API_KEY` estiver configurada. O modo scanner adiciona Groq como sugestão.
-Resultados bibliográficos são combinados e podem ser cacheados.
+(TTL de 15 minutos, até 128 entradas) e consulta Google Books e Open Library em
+paralelo com `ThreadPoolExecutor`. Quando não há metadados completos, consulta
+também a página HTML do Google Books e a busca estruturada da Open Library;
+ISBNdb só entra se `ISBNDB_API_KEY` estiver configurada. O modo scanner adiciona
+Groq como sugestão. Resultados bibliográficos são combinados e podem ser
+cacheados. ISBNsearch foi removido porque estava respondendo com página de
+bloqueio, não metadados.
 
 A leitura de imagem valida prefixo MIME `data:image/`, base64 e limite de 2 MiB,
 e chama Groq ou OpenAI Vision via SDK `openai` configurado para chat completions.

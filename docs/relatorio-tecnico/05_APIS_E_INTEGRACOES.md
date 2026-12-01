@@ -27,8 +27,7 @@ cada endpoint.
 | Supabase/PostgREST | SDK Python em `utils/supabase_client.py`; tabelas e operações do sistema | `SUPABASE_URL`; chave preferida no backend `SUPABASE_SERVICE_KEY`, fallback `SUPABASE_KEY` | Consulta real não executada |
 | Google Books API | `GET https://www.googleapis.com/books/v1/volumes?q=isbn:{isbn}` em `api/books.py` | API key opcional em query `key`; resposta de volume | Uma fonte de metadados |
 | Google Books HTML | Página `books.google.com/books?vid=ISBN...`; parser HTML próprio | Sem chave no código | Scraping, formato não é contrato API |
-| ISBNsearch | Página por ISBN e parser HTML próprio em `api/books.py` | Sem autenticação observada | Não há API oficial confirmada; sujeito a mudanças de página |
-| Open Library | `/api/books?bibkeys=ISBN...` e `/search.json?isbn=...` | Não há chave no código | Política de uso/rate limits devem ser respeitados |
+| Open Library | `/api/books?bibkeys=ISBN...` e `/search.json?isbn=...` | Não há chave no código | API por ISBN e busca estruturada de fallback; respeitar política de uso/rate limits |
 | ISBNdb | `GET https://api2.isbndb.com/book/{isbn}` | `Authorization: ISBNDB_API_KEY` | Opcional e condicionado a chave |
 | Groq | SDK `openai` com `base_url=https://api.groq.com/openai/v1`; chat completions | `GROQ_API_KEY` ou aliases `API_GROQ`/`GROQ_API` | Consulta de metadados e visão |
 | OpenAI | SDK `openai`, chat completions com imagem | `OPENAI_API_KEY` | Visão opcional; não chamado nesta auditoria |
@@ -45,8 +44,8 @@ paralelas e há cache local em memória. Não há teste contra serviços de terc
   independentes continuam sendo a confirmação.
 - ISBNdb entra apenas se `ISBNDB_API_KEY` estiver presente.
 - Google Books API aceita key opcional no código.
-- ISBNsearch e Google Books HTML são leitura de páginas, não APIs estáveis
-  comprovadas.
+- Google Books HTML é leitura de página, não API estável comprovada. ISBNsearch
+  foi removido após responder com página de bloqueio em vez de metadados.
 - O front-end contém módulo legado para carregar config Supabase dinamicamente;
   os endpoints retornam a chave configurada e precisam ser tratados como
   exposição até remoção/segregação de chave pública. O cliente direto não foi

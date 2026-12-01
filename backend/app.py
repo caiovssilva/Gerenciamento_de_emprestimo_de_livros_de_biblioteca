@@ -94,6 +94,9 @@ def legacy_supabase_config():
 
 @app.after_request
 def apply_security_headers(response):
+    if not request.path.startswith("/api/") and request.path.lower().endswith((".html", ".js", ".css")):
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+
     if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.path.startswith("/api/"):
         if 200 <= response.status_code < 300:
             path = request.path
@@ -236,7 +239,10 @@ def serve_frontend(path):
     if path.startswith("api/"):
         return jsonify({"error": "Not found"}), 404
     if path and os.path.exists(os.path.join(FRONTEND_DIR, path)):
-        return send_from_directory(FRONTEND_DIR, path, max_age=3600)
+        response = send_from_directory(FRONTEND_DIR, path, max_age=3600)
+        if path.lower().endswith((".html", ".js", ".css")):
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
+        return response
     response = send_from_directory(FRONTEND_DIR, "index.html", max_age=0)
     response.headers["Cache-Control"] = "no-cache, must-revalidate"
     return response

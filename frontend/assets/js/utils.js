@@ -2,6 +2,7 @@
  * assets/js/utils.js — Utilitários gerais: datas, toast, modal, DOM.
  */
 const _scriptLoads = new Map();
+const _bookCoverResponseCache = new Map();
 
 const Utils = {
   loadScript(src) {
@@ -71,6 +72,79 @@ const Utils = {
     if (!title) return "";
     const author = String(book?.autor || book?.author || "").trim();
     return `${API_BASE}/books/cover-image/by-title?title=${encodeURIComponent(title)}&author=${encodeURIComponent(author)}`;
+  },
+
+  loadBookCover(image, book, size = "M") {
+    if (image.loading === "lazy" && typeof IntersectionObserver !== "undefined") {
+      const observer = new IntersectionObserver(entries => {
+        if (image.isConnected === false) {
+          observer.disconnect();
+          return;
+        }
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        observer.disconnect();
+        Utils.fetchBookCover(image, book, size);
+      });
+      observer.observe(image);
+      return true;
+    }
+
+    return Utils.fetchBookCover(image, book, size);
+  },
+
+  async fetchBookCover(image, book, size) {
+    const urls = [...new Set([
+      Utils.bookCoverUrl(book, size),
+      Utils.bookCoverSearchUrl(book),
+    ].filter(Boolean))];
+
+    for (const url of urls) {
+      let blob;
+      try {
+        let responsePromise = _bookCoverResponseCache.get(url);
+        if (!responsePromise) {
+          responsePromise = fetch(url, {
+            headers: { Accept: "image/*" },
+          }).then(async response => {
+            if (response.status === 204 || response.status === 404) return null;
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+            const imageBlob = await response.blob();
+            if (!imageBlob.type.startsWith("image/")) {
+              throw new Error("A resposta não é uma imagem.");
+            }
+            return imageBlob;
+          });
+          _bookCoverResponseCache.set(url, responsePromise);
+          if (_bookCoverResponseCache.size > 256) {
+            _bookCoverResponseCache.delete(_bookCoverResponseCache.keys().next().value);
+          }
+        }
+
+        blob = await responsePromise;
+        if (!blob) continue;
+      } catch (error) {
+        _bookCoverResponseCache.delete(url);
+        console.error("[Capa]", url, error);
+        continue;
+      }
+
+      try {
+        const objectUrl = URL.createObjectURL(blob);
+        image.addEventListener("load", () => URL.revokeObjectURL(objectUrl), { once: true });
+        image.addEventListener("error", () => {
+          URL.revokeObjectURL(objectUrl);
+          image.remove();
+        }, { once: true });
+        image.src = objectUrl;
+        return true;
+      } catch (error) {
+        console.error("[Capa]", url, error);
+      }
+    }
+
+    image.remove();
+    return false;
   },
 
   today: () => {

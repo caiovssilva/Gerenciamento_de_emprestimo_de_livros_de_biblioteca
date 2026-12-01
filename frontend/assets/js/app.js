@@ -499,6 +499,7 @@ function setupSelfServiceSettingsSync() {
     _selfServiceSettingsSyncInFlight = true;
     try {
       await loadSelfServiceSettings();
+      if (currentUser?.role === "self_service") await loadSelfServiceHistory();
     } finally {
       _selfServiceSettingsSyncInFlight = false;
     }
@@ -791,6 +792,7 @@ async function loadSelfServiceHistory() {
       _renderSelfServiceStudentHistory(student);
       return;
     }
+    const booksWithCovers = [];
     rows.innerHTML = selfServiceHistory.map((loan) => {
       const returned = Boolean(loan.returned_at);
       const overdue = !returned && loan.due_date && Utils.daysLeft(loan.due_date) < 0;
@@ -802,9 +804,11 @@ async function loadSelfServiceHistory() {
         isOperationAllowedForCurrentUser("allow_return")
           ? `<button class="btn btn-sm btn-success" type="button" data-self-service-action="return" data-loan-id="${escapeSelfServiceHtml(loan.loan_id)}">Devolver</button>` : "",
       ].filter(Boolean).join(" ");
-      const coverUrl = Utils.bookCoverUrl({ isbn: loan.book_isbn }, "S");
+      const book = { isbn: loan.book_isbn, titulo: loan.book_title, autor: loan.book_author };
+      const hasCover = Boolean(Utils.bookCoverUrl(book, "S") || Utils.bookCoverSearchUrl(book));
+      if (hasCover) booksWithCovers.push(book);
       return `<tr>
-        <td><div class="history-book-cell"><div class="history-book-cover" aria-hidden="true"><i class="ti ti-book-2"></i>${coverUrl ? `<img src="${coverUrl}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : ""}</div><div class="history-book-text"><strong>${escapeSelfServiceHtml(loan.book_title)}</strong><small>${escapeSelfServiceHtml(loan.book_author)}</small></div></div></td>
+        <td><div class="history-book-cell"><div class="history-book-cover" aria-hidden="true"><i class="ti ti-book-2"></i>${hasCover ? `<img alt="" loading="lazy" decoding="async">` : ""}</div><div class="history-book-text"><strong>${escapeSelfServiceHtml(loan.book_title)}</strong><small>${escapeSelfServiceHtml(loan.book_author)}</small></div></div></td>
         <td>${escapeSelfServiceHtml(loan.exemplar ? `#${loan.exemplar}` : "—")}</td>
         <td>${escapeSelfServiceHtml(Utils.fmtDate(loan.loan_date))}</td>
         <td>${escapeSelfServiceHtml(Utils.fmtDate(loan.due_date))}</td>
@@ -812,6 +816,9 @@ async function loadSelfServiceHistory() {
         <td>${actions}</td>
       </tr>`;
     }).join("");
+    rows.querySelectorAll(".history-book-cover img").forEach((image, index) => {
+      Utils.loadBookCover(image, booksWithCovers[index], "S");
+    });
     rows.querySelectorAll("[data-self-service-action]").forEach((button) => {
       button.addEventListener("click", () => operateSelfServiceLoan(
         button.dataset.loanId,
@@ -1792,6 +1799,7 @@ function decodeQrPayload(code) {
 
 function setupRealtimeSync() {
   if (_realtimeEventSource || typeof EventSource === "undefined") return;
+  if (window.location.hostname.endsWith(".app.github.dev")) return;
 
   const refreshFromRealtimeEvent = debounce(async (event) => {
     let payload = {};

@@ -39,6 +39,8 @@ async function apiFetch(path, options = {}, retryGatewayErrors = false, attempt 
     }
     return data;
   } catch (err) {
+    if (options.signal?.aborted || err.name === "AbortError") throw err;
+
     const method = String(options.method || "GET").toUpperCase();
     const retryDatabaseRead = ["GET", "HEAD"].includes(method)
       && attempt < DB_READ_RETRY_DELAYS_MS.length

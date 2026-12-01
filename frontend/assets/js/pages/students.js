@@ -302,6 +302,7 @@ function _renderHistoryActiveLoans(s) {
     return;
   }
 
+  const booksWithCovers = [];
   el.innerHTML = `<div class="active-loans-block">
     <h4><i class="ti ti-books" style="vertical-align:-2px;"></i> Empréstimos ativos (${loans.length})</h4>
     ${loans.map(l=>{
@@ -314,9 +315,10 @@ function _renderHistoryActiveLoans(s) {
         canRenew ? `<button class="btn btn-sm" title="Renovar por mais dias" onclick="openRenewal('${l.id}')"><i class="ti ti-rotate-clockwise"></i>Renovar</button>` : "",
         canReturn ? `<button class="btn btn-sm btn-success" title="Registrar devolução" onclick="openDevolution('${l.id}')"><i class="ti ti-check"></i>Devolver</button>` : "",
       ].filter(Boolean).join("");
-      const coverUrl = b ? Utils.bookCoverUrl(b, "S") : "";
+      const hasCover = b && Boolean(Utils.bookCoverUrl(b, "S") || Utils.bookCoverSearchUrl(b));
+      if (hasCover) booksWithCovers.push(b);
       return `<div class="active-loan-item">
-          <div class="active-loan-cover" aria-hidden="true"><i class="ti ti-book-2"></i>${coverUrl ? `<img src="${coverUrl}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : ""}</div>
+          <div class="active-loan-cover" aria-hidden="true"><i class="ti ti-book-2"></i>${hasCover ? `<img alt="" loading="lazy" decoding="async">` : ""}</div>
         <div class="ali-info">
           <div class="ali-title">${b?.titulo||b?.title||"—"} <span class="td-mono" style="font-size:11px;">#${l.exemplar}</span></div>
           <div class="ali-sub">${Utils.statusBadge(Store.loanStatus(l),dl)} · Devolução: ${Utils.fmtDate(l.data_devolucao_prevista)} ${renov}</div>
@@ -325,6 +327,9 @@ function _renderHistoryActiveLoans(s) {
       </div>`;
     }).join("")}
   </div>`;
+  el.querySelectorAll(".active-loan-cover img").forEach((image, index) => {
+    Utils.loadBookCover(image, booksWithCovers[index], "S");
+  });
 }
 
 // ── Bloco 3: "pegar livro" — novo empréstimo a partir do histórico ─────
@@ -449,6 +454,7 @@ async function confirmHistoryLoan(studentId) {
 function _renderHistoryTable(s) {
   const loans = Store.loans().filter(l=>l.aluno_id===s.id).sort((a,b)=>b.data_emprestimo.localeCompare(a.data_emprestimo));
   const books = Store.books();
+  const booksWithCovers = [];
 
   const html = loans.length
     ? `<h4 style="font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:.5rem;"><i class="ti ti-history" style="vertical-align:-2px;"></i> Histórico completo</h4>
@@ -463,9 +469,10 @@ function _renderHistoryTable(s) {
           const st=Store.loanStatus(l);
           const bc=st==="returned"?"badge-green":st==="overdue"?"badge-red":"badge-amber";
           const bt=st==="returned"?`Devolvido ${Utils.fmtDate(l.devolvido_em)}`:st==="overdue"?"Atrasado":"Em dia";
-          const coverUrl = b ? Utils.bookCoverUrl(b, "S") : "";
+          const hasCover = b && Boolean(Utils.bookCoverUrl(b, "S") || Utils.bookCoverSearchUrl(b));
+          if (hasCover) booksWithCovers.push(b);
           return `<tr>
-            <td style="padding:7px 8px;border-bottom:1px solid var(--border);"><div class="history-book-cell"><div class="history-book-cover" aria-hidden="true"><i class="ti ti-book-2"></i>${coverUrl ? `<img src="${coverUrl}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : ""}</div><div class="history-book-text"><strong>${b?.titulo||b?.title||"—"}</strong><small>${b?.autor||b?.author||""}</small></div></div></td>
+            <td style="padding:7px 8px;border-bottom:1px solid var(--border);"><div class="history-book-cell"><div class="history-book-cover" aria-hidden="true"><i class="ti ti-book-2"></i>${hasCover ? `<img alt="" loading="lazy" decoding="async">` : ""}</div><div class="history-book-text"><strong>${b?.titulo||b?.title||"—"}</strong><small>${b?.autor||b?.author||""}</small></div></div></td>
             <td style="padding:7px 8px;border-bottom:1px solid var(--border);">${Utils.fmtDate(l.data_emprestimo)}</td>
             <td style="padding:7px 8px;border-bottom:1px solid var(--border);"><span class="badge ${bc}">${bt}</span></td>
           </tr>`;
@@ -473,4 +480,7 @@ function _renderHistoryTable(s) {
     : `<div class="empty-state"><i class="ti ti-history"></i><p>Nenhum empréstimo no histórico.</p></div>`;
 
   Utils.el("student-history-content").innerHTML = html;
+  Utils.el("student-history-content").querySelectorAll(".history-book-cover img").forEach((image, index) => {
+    Utils.loadBookCover(image, booksWithCovers[index], "S");
+  });
 }

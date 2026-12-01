@@ -1,6 +1,7 @@
 """api/books.py — CRUD de livros com fallback JSON local."""
 import json
 import base64
+import hashlib
 import logging
 import os
 import re
@@ -40,6 +41,7 @@ _COVER_MISSING_TTL_SECONDS = 5 * 60
 _PROVIDER_TIMEOUT_SECONDS = 6
 _PROVIDER_ATTEMPTS = 2
 _PROVIDER_RETRY_DELAY_SECONDS = 0.2
+_GOOGLE_BOOKS_PLACEHOLDER_SHA256 = "e3f8c414b288cbdf4e6d1e00eb6d3826157d10a5b5628b9318f726ea490eca12"
 _GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 _GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 _GROQ_DEFAULT_MODEL = "allam-2-7b"
@@ -313,41 +315,6 @@ def _openai_isbn_from_image(image_data: str) -> dict:
     return _vision_isbn_from_image(image_data, "openai")
 
 
-class _IsbnSearchParser(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.title = ""
-        self.authors = ""
-        self._in_title = False
-        self._in_authors = False
-        self._capture_authors = False
-
-    def handle_starttag(self, tag, attrs):
-        if tag == "title":
-            self._in_title = True
-        if tag == "p":
-            self._capture_authors = False
-
-    def handle_endtag(self, tag):
-        if tag == "title":
-            self._in_title = False
-        if tag == "p":
-            self._in_authors = False
-            self._capture_authors = False
-
-    def handle_data(self, data):
-        text = " ".join(data.split())
-        if self._in_title:
-            self.title += text
-        if self._capture_authors:
-            self.authors += text
-        label = text.split(":", 1)[0].strip().lower()
-        if label in {"author", "authors"}:
-            self._capture_authors = True
-            self._in_authors = True
-            self.authors += text.split(":", 1)[1].strip()
-
-
 class _GoogleBooksPageParser(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -421,6 +388,20 @@ def _google_books_page_lookup(isbn: str) -> dict:
     }
 
 
+def _safe_google_books_cover_url(image_links: dict) -> str:
+    cover_url = str(image_links.get("thumbnail") or image_links.get("smallThumbnail") or "").strip()
+    parsed_url = urlsplit(cover_url)
+    host = (parsed_url.hostname or "").lower()
+    if (
+        parsed_url.scheme not in {"http", "https"}
+        or not (host == "books.google.com" or host.endswith(".googleusercontent.com"))
+        or parsed_url.username
+        or parsed_url.password
+    ):
+        raise LookupError("Capa não encontrada para este livro.")
+    return parsed_url._replace(scheme="https").geturl()
+
+
 def _google_books_cover_lookup(isbn: str) -> str:
     normalized = _normalize_isbn(isbn)
     _validate_isbn(normalized)
@@ -433,27 +414,23 @@ def _google_books_cover_lookup(isbn: str) -> str:
         _COVER_CACHE.pop(normalized, None)
         _COVER_CACHE_TIMESTAMPS.pop(normalized, None)
 
+    params = {"q": "isbn:" + normalized}
+    api_key = os.getenv("GOOGLE_BOOKS_API_KEY", "").strip()
+    if api_key:
+        params["key"] = api_key
     request_obj = Request(
-        f"https://books.google.com/books?vid=ISBN{normalized}&hl=pt-BR",
-        headers={"Accept": "text/html", "User-Agent": "Mozilla/5.0"},
+        "https://www.googleapis.com/books/v1/volumes?" + urlencode(params),
+        headers={"Accept": "application/json"},
     )
     try:
         with _open_provider(request_obj, "Google Books") as response:
-            parser = _GoogleBooksPageParser()
-            parser.feed(response.read().decode("utf-8", errors="replace"))
-    except (ValueError, TypeError, UnicodeError) as exc:
-        raise _ProviderError("Google Books", "A página do Google Books retornou uma resposta inválida.") from exc
+            data = json.load(response)
+    except (ValueError, TypeError) as exc:
+        raise _ProviderError("Google Books", "A Google Books retornou uma resposta inválida.") from exc
 
-    cover_url = parser.cover_url.strip()
-    parsed_url = urlsplit(cover_url)
-    if (
-        parsed_url.scheme != "https"
-        or parsed_url.hostname != "books.google.com"
-        or not parsed_url.path.startswith("/books/content")
-        or parsed_url.username
-        or parsed_url.password
-    ):
-        raise LookupError("Capa não encontrada para este ISBN.")
+    items = data.get("items") or []
+    info = items[0].get("volumeInfo") or {} if items else {}
+    cover_url = _safe_google_books_cover_url(info.get("imageLinks") or {})
 
     _COVER_CACHE[normalized] = cover_url
     _COVER_CACHE_TIMESTAMPS[normalized] = time.monotonic()
@@ -473,10 +450,14 @@ def _google_books_cover_lookup_by_title(title: str, author: str = "") -> str:
     query = f'intitle:"{clean_title}"'
     if clean_author:
         query += f' inauthor:"{clean_author}"'
-    url = "https://www.googleapis.com/books/v1/volumes?" + urlencode({
+    params = {
         "q": query,
         "maxResults": "1",
-    })
+    }
+    api_key = os.getenv("GOOGLE_BOOKS_API_KEY", "").strip()
+    if api_key:
+        params["key"] = api_key
+    url = "https://www.googleapis.com/books/v1/volumes?" + urlencode(params)
     request_obj = Request(url, headers={"Accept": "application/json"})
     try:
         with _open_provider(request_obj, "Google Books") as response:
@@ -486,19 +467,7 @@ def _google_books_cover_lookup_by_title(title: str, author: str = "") -> str:
 
     items = data.get("items") or []
     info = items[0].get("volumeInfo") or {} if items else {}
-    image_links = info.get("imageLinks") or {}
-    cover_url = str(image_links.get("thumbnail") or image_links.get("smallThumbnail") or "").strip()
-    parsed_url = urlsplit(cover_url)
-    host = (parsed_url.hostname or "").lower()
-    if (
-        parsed_url.scheme not in {"http", "https"}
-        or not (host == "books.google.com" or host.endswith(".googleusercontent.com"))
-        or parsed_url.username
-        or parsed_url.password
-    ):
-        raise LookupError("Capa não encontrada para este livro.")
-
-    return parsed_url._replace(scheme="https").geturl()
+    return _safe_google_books_cover_url(info.get("imageLinks") or {})
 
 
 def _openlibrary_cover_lookup_by_title(title: str, author: str = "") -> str:
@@ -550,6 +519,12 @@ def _download_book_cover(url: str, source: str) -> tuple[bytes, str]:
         image_data = response.read(5 * 1024 * 1024 + 1)
         if not image_data or len(image_data) > 5 * 1024 * 1024:
             raise _ProviderError(source, "A imagem da capa é inválida ou muito grande.")
+        is_google_placeholder = (
+            source == "Google Books"
+            and hashlib.sha256(image_data).hexdigest() == _GOOGLE_BOOKS_PLACEHOLDER_SHA256
+        )
+        if is_google_placeholder:
+            raise LookupError("Capa não encontrada para este livro.")
         return image_data, content_type
 
 
@@ -592,28 +567,6 @@ def _book_cover_image(isbn: str) -> tuple[bytes, str] | None:
         expired_isbn, _ = _COVER_IMAGE_CACHE.popitem(last=False)
         _COVER_IMAGE_CACHE_TIMESTAMPS.pop(expired_isbn, None)
     return image
-
-
-def _isbnsearch_lookup(isbn: str) -> dict:
-    normalized = _normalize_isbn(isbn)
-    _validate_isbn(normalized)
-    url = "https://isbnsearch.org/isbn/" + normalized
-    request_obj = Request(url, headers={"Accept": "text/html", "User-Agent": "Mozilla/5.0"})
-    try:
-        with _open_provider(request_obj, "ISBNsearch") as response:
-            parser = _IsbnSearchParser()
-            parser.feed(response.read().decode("utf-8", errors="replace"))
-    except UnicodeError as exc:
-        raise _ProviderError("ISBNsearch", "O ISBNsearch retornou uma resposta inválida.") from exc
-
-    title = re.sub(r"^ISBN\s+\S+\s*-\s*", "", parser.title, flags=re.IGNORECASE).strip()
-    authors = re.sub(r"\s*[-|].*$", "", parser.authors).strip()
-    if re.search(r"checking your browser|just a moment|enable javascript|cloudflare", title, re.IGNORECASE):
-        raise _ProviderError("ISBNsearch", "ISBNsearch retornou uma página de bloqueio.")
-    if not title or title.upper().startswith("ISBN "):
-        raise LookupError("Livro não encontrado para este ISBN.")
-
-    return {"isbn": normalized, "titulo": title, "autor": authors, "categorias": []}
 
 
 def _openlibrary_lookup(isbn: str) -> dict:
@@ -838,14 +791,12 @@ def _lookup_isbn(isbn: str, use_groq: bool = False) -> dict:
 
     providers = (
         ("Google Books", _google_books_lookup),
-        ("ISBNsearch", _isbnsearch_lookup),
         ("Open Library", _openlibrary_lookup),
     )
     providers_to_call = (("Groq", _groq_lookup), *providers) if use_groq else providers
     errors = []
     groq_result = None
     unavailable_provider = False
-    provider_responded = False
 
     def call_provider(item):
         provider_name, provider = item
@@ -862,13 +813,10 @@ def _lookup_isbn(isbn: str, use_groq: bool = False) -> dict:
     for provider_name, found, error in responses:
         if error:
             errors.append(error)
-            if isinstance(error, LookupError):
-                provider_responded = True
             if isinstance(error, _ProviderError):
                 unavailable_provider = True
                 logger.warning("Consulta de ISBN falhou no provedor %s: %s", error.source, error)
             continue
-        provider_responded = True
         try:
             if isinstance(found, dict):
                 if provider_name == "Groq":
@@ -894,13 +842,10 @@ def _lookup_isbn(isbn: str, use_groq: bool = False) -> dict:
         for provider_name, found, error in fallback_responses:
             if error:
                 errors.append(error)
-                if isinstance(error, LookupError):
-                    provider_responded = True
                 if isinstance(error, _ProviderError):
                     unavailable_provider = True
                     logger.warning("Consulta de ISBN falhou no provedor %s: %s", error.source, error)
                 continue
-            provider_responded = True
             if isinstance(found, dict):
                 bibliographic_results.append((provider_name, found))
 
@@ -924,8 +869,11 @@ def _lookup_isbn(isbn: str, use_groq: bool = False) -> dict:
                 expired_isbn, _ = _ISBN_CACHE.popitem(last=False)
                 _ISBN_CACHE_TIMESTAMPS.pop(expired_isbn, None)
         return deepcopy(result)
-    if unavailable_provider and errors and not provider_responded:
-        raise RuntimeError("Não foi possível consultar fontes de ISBN agora.") from errors[-1]
+    if unavailable_provider and errors:
+        provider_error = next(
+            error for error in reversed(errors) if isinstance(error, _ProviderError)
+        )
+        raise RuntimeError("Não foi possível consultar fontes de ISBN agora.") from provider_error
     raise LookupError("Livro não encontrado para este ISBN.")
 
 
@@ -1010,7 +958,9 @@ def get_book_cover(isbn):
     except _ProviderError:
         return jsonify({"error": "Não foi possível carregar a capa agora."}), 503
     if image is None:
-        return jsonify({"error": "Capa não encontrada para este ISBN."}), 404
+        response = Response(status=204)
+        response.headers["Cache-Control"] = "public, max-age=300"
+        return response
 
     image_data, content_type = image
     response = Response(image_data, mimetype=content_type)
@@ -1045,7 +995,9 @@ def get_book_cover_by_title():
     if image is None:
         if provider_error:
             return jsonify({"error": "Não foi possível carregar a capa agora."}), 503
-        return jsonify({"error": "Capa não encontrada para este livro."}), 404
+        response = Response(status=204)
+        response.headers["Cache-Control"] = "public, max-age=300"
+        return response
 
     image_data, content_type = image
     response = Response(image_data, mimetype=content_type)
@@ -1063,7 +1015,7 @@ def lookup_isbn():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except LookupError as exc:
-        return jsonify({"error": str(exc)}), 404
+        return jsonify({"found": False, "error": str(exc)}), 200
     except RuntimeError as exc:
         return jsonify({"error": str(exc)}), 502
 
@@ -1088,7 +1040,7 @@ def lookup_isbn_from_image():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except LookupError as exc:
-        return jsonify({"error": str(exc)}), 404
+        return jsonify({"encontrado": False, "error": str(exc)}), 200
     except RuntimeError as exc:
         return jsonify({"error": str(exc)}), 502
 

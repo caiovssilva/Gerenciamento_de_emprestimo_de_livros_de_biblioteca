@@ -66,9 +66,9 @@ function renderBooks() {
     const manageBtns = isLibrarian() ? "" : `
           <button class="btn btn-sm" title="Editar"          onclick="editBook('${b.id}')"><i class="ti ti-edit"></i></button>
           <button class="btn btn-sm btn-danger" title="Excluir" onclick="deleteBook('${b.id}')"><i class="ti ti-trash"></i></button>`;
-    const coverUrl = Utils.bookCoverUrl(b, "S");
+    const hasCover = Boolean(Utils.bookCoverUrl(b, "S") || Utils.bookCoverSearchUrl(b));
     return `<tr>
-      <td class="book-cover-cell"><div class="book-cover-thumb"><i class="ti ti-book-2" aria-hidden="true"></i>${coverUrl ? `<img src="${coverUrl}" alt="" aria-hidden="true" loading="lazy" decoding="async">` : ""}</div></td>
+      <td class="book-cover-cell"><div class="book-cover-thumb"><i class="ti ti-book-2" aria-hidden="true"></i>${hasCover ? `<img alt="" aria-hidden="true" loading="lazy" decoding="async">` : ""}</div></td>
       <td class="td-mono">${b.isbn||b.id.slice(0,8)}</td>
       <td><strong>${b.titulo||b.title}</strong></td>
       <td class="td-muted">${b.autor||b.author}</td>
@@ -78,7 +78,7 @@ function renderBooks() {
       <td style="font-weight:600;color:${color};">${avail}</td>
       <td>
         <div style="display:flex;gap:4px;flex-wrap:wrap;">
-          <button class="btn btn-sm" title="Ver exemplares"  onclick="showExemplares('${b.id}', this)"><i class="ti ti-list-details"></i></button>
+          <button class="btn btn-sm" title="Ver exemplares"  onclick="showExemplares('${b.id}')"><i class="ti ti-list-details"></i></button>
           <button class="btn btn-sm" title="QR Code"         onclick="showEntityQR('book','${b.id}')"><i class="ti ti-qrcode"></i></button>
           <button class="btn btn-sm" title="Imprimir cartão" onclick="printCard('book','${b.id}')"><i class="ti ti-printer"></i></button>${manageBtns}
         </div>
@@ -86,8 +86,8 @@ function renderBooks() {
     </tr>`;
   }).join("");
 
-  tbody.querySelectorAll(".book-cover-thumb img").forEach(image => {
-    image.addEventListener("error", () => image.remove(), { once: true });
+  tbody.querySelectorAll(".book-cover-thumb img").forEach((image, index) => {
+    Utils.loadBookCover(image, page.items[index], "S");
   });
 }
 
@@ -202,13 +202,21 @@ async function lookupBookIsbn(source = "manual") {
   status.textContent = "Pesquisando informações do livro...";
   try {
     const result = await API.books.lookupIsbn(isbn, source);
+    if (result.found === false) {
+      const error = new Error(result.error || "Livro não encontrado para este ISBN.");
+      error.status = 404;
+      throw error;
+    }
     await applyBookLookupResult(result, isbn);
   } catch (error) {
     const message = error.message || "Livro não encontrado.";
-    status.textContent = message.includes("ISBN")
-      ? message
-      : "Livro não encontrado. Você pode preencher os dados manualmente.";
-    Utils.toast(message, "error");
+    const userMessage = error.status === 404
+      ? "Nenhum registro encontrado nas fontes consultadas. Você pode preencher os dados manualmente."
+      : [502, 503, 504].includes(error.status)
+        ? "As fontes de ISBN estão indisponíveis no momento. Tente novamente mais tarde ou preencha os dados manualmente."
+        : message;
+    status.textContent = userMessage;
+    Utils.toast(userMessage, "error");
   }
 }
 
@@ -231,15 +239,17 @@ function scanBookIsbn() {
     frameHandler: provider === "pyzbar" ? undefined : async image => {
       if (Date.now() < visionRetryAt) return null;
       visionController?.abort();
-      visionController = new AbortController();
+      const requestController = new AbortController();
+      visionController = requestController;
       try {
-        const result = await API.books.lookupIsbnVision(image, provider, visionController.signal);
+        const result = await API.books.lookupIsbnVision(image, provider, requestController.signal);
         visionFailures = 0;
         visionRetryAt = 0;
         visionErrorNotified = false;
         if (!result.encontrado) return null;
         return { primary: result.isbn, type: "book", data: result, source: `${provider}-vision` };
       } catch (error) {
+        if (requestController.signal.aborted || error.name === "AbortError") return null;
         visionFailures += 1;
         const isRateLimited = /limite de chamadas|\b429\b|rate limit/i.test(error.message || "");
         const baseDelay = isRateLimited ? 30000 : 10000;
@@ -364,7 +374,7 @@ async function deleteExemplar(bookId, exemplarCode) {
   }
 }
 
-function showExemplares(bookId, trigger = null) {
+function showExemplares(bookId) {
   const book = Store.bookById(bookId);
   if (!book) return;
   const bookTitle = book.titulo || book.title || "Livro";
@@ -403,11 +413,7 @@ function showExemplares(bookId, trigger = null) {
     </div>`;
   }).join("");
 
-  const existingCover = trigger?.closest("tr")?.querySelector(".book-cover-thumb img");
-  const existingCoverUrl = existingCover?.currentSrc || existingCover?.src || "";
-  const isbnCoverUrl = existingCoverUrl || Utils.bookCoverUrl(book, "M");
-  const coverUrl = isbnCoverUrl || Utils.bookCoverSearchUrl(book);
-  const fallbackCoverUrl = isbnCoverUrl ? Utils.bookCoverSearchUrl(book) : "";
+  const hasCover = Boolean(Utils.bookCoverUrl(book, "M") || Utils.bookCoverSearchUrl(book));
   Utils.el("exemplares-list").innerHTML = `
     <div class="exemplares-book-summary">
       <div class="exemplares-book-cover">
@@ -417,22 +423,13 @@ function showExemplares(bookId, trigger = null) {
     </div>
     <div class="exemplar-list">${html}</div>`;
   const coverContainer = Utils.el("exemplares-list").querySelector(".exemplares-book-cover");
-  if (coverUrl && coverContainer) {
+  if (hasCover && coverContainer) {
     const cover = document.createElement("img");
-    let usingFallback = false;
     cover.alt = `Capa de ${bookTitle}`;
     cover.decoding = "async";
     cover.loading = "eager";
-    cover.addEventListener("error", () => {
-      if (!usingFallback && fallbackCoverUrl) {
-        usingFallback = true;
-        cover.src = fallbackCoverUrl;
-        return;
-      }
-      cover.remove();
-    });
     coverContainer.append(cover);
-    cover.src = coverUrl;
+    Utils.loadBookCover(cover, book, "M");
   }
   Utils.openModal("modal-exemplares");
 }

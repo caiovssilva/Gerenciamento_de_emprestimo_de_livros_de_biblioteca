@@ -328,7 +328,7 @@ def self_service_logout():
 
 @auth_bp.route("/self-service/verify-return-card", methods=["POST"])
 def self_service_verify_return_card():
-    """Valida a releitura da carteirinha do aluno antes da devolução."""
+    """Valida o QR do exemplar emprestado antes da devolução."""
     if not self_service_operation_allowed("allow_return"):
         return jsonify({"error": "Devoluções pelo Autoatendimento estão desativadas pelo administrador."}), 403
     body = request.get_json(force=True) or {}
@@ -338,20 +338,20 @@ def self_service_verify_return_card():
         codes = [body.get("code")]
     codes = list(dict.fromkeys(str(code or "").strip() for code in codes if str(code or "").strip()))
     if not codes:
-        return jsonify({"error": "Leia novamente a carteirinha do aluno para confirmar a devolução."}), 400
-    student_id, response, status, loan = _self_service_owned_loan(loan_id, "allow_return")
+        return jsonify({"error": "Leia o QR do exemplar para confirmar a devolução."}), 400
+    _student_id, response, status, loan = _self_service_owned_loan(loan_id, "allow_return")
     if response:
         return response, status
     for code in codes:
         try:
-            proof = _self_service_return_proof(student_id, loan, code)
+            proof = _self_service_return_proof(loan, code)
         except Exception as error:
             current_app.logger.error("Erro ao verificar identificação para devolução: %s", error)
             return jsonify({"error": "Não foi possível conferir a identificação lida."}), 500
-        if proof == "student_card":
+        if proof == "exemplar":
             return jsonify({"valid": True, "proof": proof, "proof_code": code}), 200
     return jsonify({
-        "error": "Leia a carteirinha do aluno deste empréstimo.",
+        "error": "Leia o QR do exemplar deste empréstimo.",
     }), 403
 
 
@@ -464,7 +464,7 @@ def self_service_books():
 
 @auth_bp.route("/self-service/loans", methods=["POST"])
 def self_service_create_loan():
-    """Registra empréstimo após reler a carteirinha autenticada e o QR do exemplar."""
+    """Registra empréstimo após validar o QR individual do exemplar."""
     if not self_service_operation_allowed("allow_borrow"):
         return jsonify({"error": "Empréstimos pelo Autoatendimento estão desativados pelo administrador."}), 403
     student_id, error_response = _self_service_student_from_request()
@@ -472,13 +472,6 @@ def self_service_create_loan():
         return error_response
 
     body = request.get_json(force=True) or {}
-    student_qr = str(body.get("student_qr") or "").strip()
-    if not student_qr:
-        return jsonify({"error": "Leia novamente a carteirinha do aluno antes de continuar."}), 400
-    scanned_student = _get_student_by_card(student_qr)
-    if not scanned_student or str(scanned_student.get("id", "")) != student_id:
-        return jsonify({"error": "A carteirinha lida não corresponde ao aluno autenticado."}), 403
-
     exemplar_qr = str(body.get("exemplar_qr") or "").strip()
     if not exemplar_qr:
         return jsonify({"error": "Leia o QR Code do exemplar para continuar."}), 400
@@ -494,20 +487,11 @@ def self_service_create_loan():
     if resolved.get("type") != "book":
         return jsonify({"error": "O QR Code não identifica um exemplar cadastrado."}), 400
 
-    from api.loans import _available_copies, _create_loan_record
+    from api.loans import _create_loan_record
 
     exemplar_code = book.get("exemplar_code")
     if not exemplar_code:
-        available = _available_copies(
-            get_client(),
-            book["id"],
-            book.get("exemplares", 1),
-            book.get("exemplares_ids"),
-            book.get("exemplares_meta"),
-        )
-        if not available:
-            return jsonify({"error": "Não há exemplares disponíveis deste livro."}), 409
-        exemplar_code = available[0]["code"]
+        return jsonify({"error": "Leia o QR individual do exemplar, não o QR geral do livro."}), 400
 
     return _create_loan_record(
         {
@@ -515,33 +499,14 @@ def self_service_create_loan():
             "exemplar": exemplar_code,
             "dias": 7,
             "observacao": "",
-            "student_qr": student_qr,
+            "exemplar_qr": exemplar_qr,
         },
         forced_student_id=student_id,
         created_by_override="autoatendimento",
     )
 
 
-def _self_service_return_proof(student_id, loan, code):
-    from scanner.routes import _resolve_qr
-
-    resolved = _resolve_qr(code)
-    data = resolved.get("data") or {}
-    if resolved.get("type") == "student" and str(data.get("id", "")) == student_id:
-        return "student_card"
-    if resolved.get("type") == "book":
-        if str(data.get("id", "")).casefold() != str(loan.get("livro_id", "")).casefold():
-            return None
-        exemplar_code = data.get("exemplar_code")
-        if not exemplar_code:
-            return "book"
-        if str(exemplar_code).lstrip("0") == str(loan.get("exemplar", "")).lstrip("0"):
-            return "exemplar"
-
-    student = _get_student_by_card(code)
-    if student and str(student.get("id", "")) == student_id:
-        return "student_card"
-
+def _self_service_return_proof(loan, code):
     from api.loans import _matches_loan_exemplar_qr
 
     if _matches_loan_exemplar_qr(loan, code):
@@ -578,17 +543,17 @@ def _self_service_owned_loan(loan_id, required_setting):
 
 @auth_bp.route("/self-service/loans/<loan_id>/renew", methods=["POST"])
 def self_service_renew_loan(loan_id):
-    student_id, response, status, _loan = _self_service_owned_loan(loan_id, "allow_renew")
+    _student_id, response, status, loan = _self_service_owned_loan(loan_id, "allow_renew")
     if response:
         return response, status
 
     body = request.get_json(force=True) or {}
-    student_qr = str(body.get("student_qr") or "").strip()
-    if not student_qr:
-        return jsonify({"error": "Leia novamente a carteirinha do aluno para renovar."}), 400
-    scanned_student = _get_student_by_card(student_qr)
-    if not scanned_student or str(scanned_student.get("id", "")) != student_id:
-        return jsonify({"error": "A carteirinha lida não corresponde ao aluno autenticado."}), 403
+    exemplar_qr = str(body.get("exemplar_qr") or "").strip()
+    if not exemplar_qr:
+        return jsonify({"error": "Leia o QR do exemplar para renovar."}), 400
+    from api.loans import _matches_loan_exemplar_qr
+    if not _matches_loan_exemplar_qr(loan, exemplar_qr):
+        return jsonify({"error": "O QR lido não corresponde ao exemplar deste empréstimo."}), 403
 
     from api.loans import renew_loan
 
@@ -597,21 +562,21 @@ def self_service_renew_loan(loan_id):
 
 @auth_bp.route("/self-service/loans/<loan_id>/return", methods=["POST"])
 def self_service_return_loan(loan_id):
-    student_id, response, status, loan = _self_service_owned_loan(loan_id, "allow_return")
+    _student_id, response, status, loan = _self_service_owned_loan(loan_id, "allow_return")
     if response:
         return response, status
 
     body = request.get_json(force=True) or {}
-    proof_code = str(body.get("proof_code") or "").strip()
-    if not proof_code:
-        return jsonify({"error": "Leia novamente a carteirinha do aluno."}), 400
+    exemplar_qr = str(body.get("exemplar_qr") or "").strip()
+    if not exemplar_qr:
+        return jsonify({"error": "Leia o QR do exemplar para confirmar a devolução."}), 400
     try:
-        proof = _self_service_return_proof(student_id, loan, proof_code)
+        proof = _self_service_return_proof(loan, exemplar_qr)
     except Exception as error:
         current_app.logger.error("Erro ao conferir identificação na devolução: %s", error)
-        return jsonify({"error": "Não foi possível conferir a identificação lida."}), 500
-    if proof != "student_card":
-        return jsonify({"error": "Leia novamente a carteirinha do aluno para confirmar a devolução."}), 403
+        return jsonify({"error": "Não foi possível conferir o QR do exemplar."}), 500
+    if proof != "exemplar":
+        return jsonify({"error": "O QR lido não corresponde ao exemplar deste empréstimo."}), 403
 
     from api.loans import return_loan
 

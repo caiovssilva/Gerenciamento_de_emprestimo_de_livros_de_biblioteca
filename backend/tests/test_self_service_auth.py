@@ -63,6 +63,8 @@ class FakeClient:
 
 
 def test_self_service_history_is_bound_to_authenticated_student(monkeypatch):
+    import api.books as books_module
+
     data = {
         "livros": [{"id": "book-1", "titulo": "Livro do aluno", "isbn": "9788532511010"}],
         "alunos": [
@@ -77,6 +79,7 @@ def test_self_service_history_is_bound_to_authenticated_student(monkeypatch):
     client = FakeClient(data)
     monkeypatch.setattr(auth_module, "get_client", lambda: client)
     monkeypatch.setattr(utils, "get_client", lambda: client)
+    monkeypatch.setattr(books_module, "_book_cover_image", lambda _isbn: None)
     monkeypatch.setitem(app.config, "SECRET_KEY", "test-secret-that-is-not-default")
 
     with app.test_client() as test_client:
@@ -91,6 +94,10 @@ def test_self_service_history_is_bound_to_authenticated_student(monkeypatch):
         health = test_client.get("/api/health")
         readiness = test_client.get("/api/ready")
         forbidden = test_client.get("/api/reports/data")
+        cover = test_client.get(
+            "/api/books/cover-image/9788532511010",
+            headers={"Authorization": f"Bearer {token}"},
+        )
 
     assert history.status_code == 200
     assert health.status_code == 200
@@ -105,6 +112,7 @@ def test_self_service_history_is_bound_to_authenticated_student(monkeypatch):
     assert payload["history"][0]["loan_date"] == "2026-01-01"
     assert payload["history"][0]["book_isbn"] == "9788532511010"
     assert forbidden.status_code == 403
+    assert cover.status_code == 204
 
 
 def test_self_service_history_requires_valid_token(monkeypatch):
@@ -118,7 +126,7 @@ def test_self_service_history_requires_valid_token(monkeypatch):
     assert response.status_code == 401
 
 
-def test_self_service_verify_return_card_accepts_only_authenticated_student(monkeypatch):
+def test_self_service_verify_return_requires_matching_exemplar(monkeypatch):
     import api.controle as controle_module
     import scanner.routes as scanner_module
 
@@ -191,20 +199,19 @@ def test_self_service_verify_return_card_accepts_only_authenticated_student(monk
             "/api/auth/self-service/verify-return-card",
             json={
                 "loan_id": "loan-own",
-                "codes": ["unrelated-primary", "CARD-1"],
+                "codes": ["unrelated-primary", "EXEMPLAR-book-1-EX-001-copy-1"],
             },
             headers=headers,
         )
 
     assert login.status_code == 200
-    assert correct.status_code == 200
-    assert correct.get_json() == {"valid": True, "proof": "student_card", "proof_code": "CARD-1"}
-    assert correct_exemplar.status_code == 403
+    assert correct.status_code == 403
+    assert correct_exemplar.status_code == 200
     assert same_book.status_code == 403
     assert wrong.status_code == 403
     assert other_exemplar.status_code == 403
     assert secondary_code.status_code == 200
-    assert secondary_code.get_json()["proof_code"] == "CARD-1"
+    assert secondary_code.get_json()["proof_code"] == "EXEMPLAR-book-1-EX-001-copy-1"
 
 
 def test_traditional_staff_login_still_requires_valid_password(monkeypatch):
@@ -292,7 +299,13 @@ def test_self_service_allows_only_own_history_and_logout(monkeypatch):
             {"id": "student-2", "nome": "Bia", "carteirinha": "CARD-2"},
         ],
         "emprestimos": [
-            {"id": "loan-own", "aluno_id": "student-1"},
+            {
+                "id": "loan-own",
+                "aluno_id": "student-1",
+                "livro_id": "book-1",
+                "exemplar": "001",
+                "exemplar_id": "book-1-EX-001-copy-1",
+            },
             {"id": "loan-other", "aluno_id": "student-2"},
         ],
     })
@@ -327,7 +340,7 @@ def test_self_service_allows_only_own_history_and_logout(monkeypatch):
     assert logout.status_code == 200
 
 
-def test_self_service_return_requires_owner_card_and_loan(monkeypatch):
+def test_self_service_return_requires_owner_session_and_matching_exemplar(monkeypatch):
     import api.controle as controle_module
     import api.loans as loans_module
     from flask import jsonify
@@ -339,7 +352,13 @@ def test_self_service_return_requires_owner_card_and_loan(monkeypatch):
             {"id": "student-2", "nome": "Bia", "carteirinha": "CARD-2"},
         ],
         "emprestimos": [
-            {"id": "loan-own", "aluno_id": "student-1"},
+            {
+                "id": "loan-own",
+                "aluno_id": "student-1",
+                "livro_id": "book-1",
+                "exemplar": "001",
+                "exemplar_id": "book-1-EX-001-copy-1",
+            },
             {"id": "loan-other", "aluno_id": "student-2"},
         ],
     })
@@ -367,40 +386,40 @@ def test_self_service_return_requires_owner_card_and_loan(monkeypatch):
     with app.test_client() as test_client:
         login = test_client.post("/api/auth/self-service/login", json={"code": "CARD-1"})
         headers = {"Authorization": f"Bearer {login.get_json()['token']}"}
-        missing_renew_card = test_client.post(
+        missing_renew_qr = test_client.post(
             "/api/auth/self-service/loans/loan-own/renew",
             json={},
             headers=headers,
         )
-        wrong_renew_card = test_client.post(
+        wrong_renew_qr = test_client.post(
             "/api/auth/self-service/loans/loan-own/renew",
-            json={"student_qr": "CARD-2"},
+            json={"exemplar_qr": "EXEMPLAR-book-2-EX-001-copy-1"},
             headers=headers,
         )
         renew = test_client.post(
             "/api/auth/self-service/loans/loan-own/renew",
-            json={"student_qr": "CARD-1"},
+            json={"exemplar_qr": "EXEMPLAR-book-1-EX-001-copy-1"},
             headers=headers,
         )
         returned = test_client.post(
             "/api/auth/self-service/loans/loan-own/return",
-            json={"proof_code": "CARD-1"},
+            json={"exemplar_qr": "EXEMPLAR-book-1-EX-001-copy-1"},
             headers=headers,
         )
-        wrong_card = test_client.post(
+        wrong_exemplar = test_client.post(
             "/api/auth/self-service/loans/loan-own/return",
-            json={"proof_code": "CARD-2"},
+            json={"exemplar_qr": "EXEMPLAR-book-2-EX-001-copy-1"},
             headers=headers,
         )
         other = test_client.post("/api/auth/self-service/loans/loan-other/return", json={}, headers=headers)
 
     assert login.status_code == 200
-    assert missing_renew_card.status_code == 400
-    assert wrong_renew_card.status_code == 403
+    assert missing_renew_qr.status_code == 400
+    assert wrong_renew_qr.status_code == 403
     assert renew.status_code == 200
     assert returned.status_code == 200
-    assert wrong_card.status_code == 403
-    assert "carteirinha" in wrong_card.get_json()["error"].lower()
+    assert wrong_exemplar.status_code == 403
+    assert "exemplar" in wrong_exemplar.get_json()["error"].lower()
     assert other.status_code == 403
     assert actions == [
         ("renew", "loan-own", True),
@@ -503,30 +522,19 @@ def test_self_service_can_browse_books_and_create_only_own_loan(monkeypatch):
         loan = test_client.post(
             "/api/auth/self-service/loans",
             json={
-                "student_qr": "CARD-1",
                 "exemplar_qr": "EXEMPLAR-book-1-EX-001-copy-1",
                 "aluno_id": "student-2",
             },
             headers=headers,
         )
-        missing_card = test_client.post(
-            "/api/auth/self-service/loans",
-            json={"exemplar_qr": "EXEMPLAR-book-1-EX-001-copy-1"},
-            headers=headers,
-        )
-        wrong_card = test_client.post(
-            "/api/auth/self-service/loans",
-            json={"student_qr": "CARD-2", "exemplar_qr": "EXEMPLAR-book-1-EX-001-copy-1"},
-            headers=headers,
-        )
         generic_book_qr = test_client.post(
             "/api/auth/self-service/loans",
-            json={"student_qr": "CARD-1", "exemplar_qr": "book-1"},
+            json={"exemplar_qr": "book-1"},
             headers=headers,
         )
         student_card_qr = test_client.post(
             "/api/auth/self-service/loans",
-            json={"student_qr": "CARD-1", "exemplar_qr": "CARD-2"},
+            json={"exemplar_qr": "CARD-2"},
             headers=headers,
         )
         blocked_catalog = test_client.get("/api/books/", headers=headers)
@@ -536,13 +544,10 @@ def test_self_service_can_browse_books_and_create_only_own_loan(monkeypatch):
     assert books.get_json() == [{"id": "book-1", "titulo": "Livro disponível", "autor": "", "isbn": "", "available_copies": 1}]
     assert loan.status_code == 201
     assert loan.get_json()["aluno_id"] == "student-1"
-    assert missing_card.status_code == 400
-    assert wrong_card.status_code == 403
-    assert generic_book_qr.status_code == 201
-    assert captured[1]["body"]["exemplar"] == "001"
-    assert captured[1]["student_id"] == "student-1"
+    assert generic_book_qr.status_code == 400
+    assert captured[0]["body"]["exemplar"] == "001"
+    assert captured[0]["student_id"] == "student-1"
     assert student_card_qr.status_code == 400
-    assert "carteirinha de aluno" in student_card_qr.get_json()["error"]
     assert captured[0]["student_id"] == "student-1"
     assert captured[0]["created_by"] == "autoatendimento"
     assert captured[0]["body"] == {
@@ -550,7 +555,7 @@ def test_self_service_can_browse_books_and_create_only_own_loan(monkeypatch):
         "exemplar": "001",
         "dias": 7,
         "observacao": "",
-        "student_qr": "CARD-1",
+        "exemplar_qr": "EXEMPLAR-book-1-EX-001-copy-1",
     }
     assert blocked_catalog.status_code == 403
     assert blocked_renewal.status_code == 403
@@ -626,12 +631,10 @@ def test_renewal_ignores_client_days_and_uses_admin_setting(monkeypatch):
     })
     monkeypatch.setattr(loans_module, "get_client", lambda: Client())
     monkeypatch.setattr(loans_module, "sb_exec", execute)
-    monkeypatch.setattr(loans_module, "_find_student_by_ref", lambda _sb, ref: {"id": "student-1"} if ref == "CARD-1" else None)
-
     with app.test_request_context(
         "/api/loans/loan-1/renew",
         method="POST",
-        json={"dias": 1, "student_qr": "CARD-1", "exemplar_qr": "EXEMPLAR-book-1-EX-001"},
+        json={"dias": 1, "exemplar_qr": "EXEMPLAR-book-1-EX-001"},
     ):
         response = loans_module.renew_loan("loan-1")
 

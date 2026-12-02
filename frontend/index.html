@@ -154,13 +154,13 @@
           <section class="self-service-borrow-section" aria-label="Novo empréstimo">
             <div class="self-service-borrow-copy">
               <span class="self-service-eyebrow">NOVO EMPRÉSTIMO</span>
-              <p>Leia novamente sua carteirinha e depois escaneie o QR Code individual do exemplar.</p>
+              <p>Escaneie o QR Code individual do exemplar para registrar o empréstimo.</p>
             </div>
             <button class="self-service-borrow-scan" type="button" id="self-service-borrow-scan-btn" aria-describedby="self-service-borrow-status" disabled>
               <i class="ti ti-camera" aria-hidden="true"></i><span>Pegar mais livros</span>
             </button>
           </section>
-          <p class="self-service-borrow-status" id="self-service-borrow-status" role="status" aria-live="polite">Leia novamente sua carteirinha antes de iniciar um empréstimo.</p>
+          <p class="self-service-borrow-status" id="self-service-borrow-status" role="status" aria-live="polite">Aponte a câmera para o QR Code individual do exemplar.</p>
           <section class="self-service-history-section" aria-labelledby="self-service-history-title">
             <h2 class="self-service-section-title" id="self-service-history-title">Movimentações</h2>
             <div id="self-service-history-status" role="status" aria-live="polite"></div>
@@ -183,10 +183,10 @@
             <div class="card"><div class="card-header"><h2><i class="ti ti-book" style="vertical-align:-2px;margin-right:6px;color:var(--brand);"></i>1. Localizar livro</h2></div>
               <div class="card-body">
                 <div class="barcode-row">
-                  <div class="form-group"><label>Código de barras / ISBN ou ID</label>
-                    <input type="text" id="isbn-input" placeholder="Câmera QR ou digite..." onkeydown="if(event.key==='Enter')lookupBook()"></div>
-                  <button class="scan-btn" onclick="QRScanner.start('isbn-input',r=>{const code=(r.primary||'').trim();const payload=decodeQrPayload(code);Utils.el('isbn-input').value=(payload.type==='book'&&payload.data?.id)?payload.data.id:code;lookupBook();})">
-                    <i class="ti ti-camera"></i>Câmera</button>
+                  <div class="form-group"><label>QR individual do exemplar (obrigatório)</label>
+                    <input type="text" id="isbn-input" placeholder="Escaneie o QR do exemplar para emprestar..." onkeydown="if(event.key==='Enter')lookupBook()"></div>
+                  <button class="scan-btn" onclick="QRScanner.start('isbn-input',r=>{const code=(r.primary||'').trim();Utils.el('isbn-input').value=code;lookupBook();})">
+                    <i class="ti ti-camera"></i>Ler QR do exemplar</button>
                   <button class="scan-btn" onclick="lookupBook()"><i class="ti ti-search"></i>Buscar</button>
                 </div>
                 <div id="book-result"></div>
@@ -195,8 +195,8 @@
             <div class="card"><div class="card-header"><h2><i class="ti ti-user" style="vertical-align:-2px;margin-right:6px;color:var(--green);"></i>2. Identificar aluno</h2></div>
               <div class="card-body">
                 <div class="barcode-row">
-                  <div class="form-group"><label>Aluno (leitura da carteirinha obrigatória)</label>
-                    <input type="text" id="student-input" placeholder="Busque pelo nome ou escaneie a carteirinha..." onkeydown="if(event.key==='Enter')lookupStudent()"></div>
+                  <div class="form-group"><label>Aluno</label>
+                    <input type="text" id="student-input" placeholder="Busque ou identifique o aluno..." onkeydown="if(event.key==='Enter')lookupStudent()"></div>
                   <button class="scan-btn" onclick="scanLoanStudent()">
                     <i class="ti ti-camera"></i>Ler carteirinha</button>
                   <button class="scan-btn" onclick="lookupStudent()"><i class="ti ti-search"></i>Buscar</button>
@@ -432,8 +432,8 @@
             <div class="card-body">
               <div class="alert alert-blue" style="margin-bottom:1rem;"><i class="ti ti-info-circle"></i><span>Este espaço reúne os passos principais para usar a biblioteca com rapidez, tanto no computador quanto no celular.</span></div>
               <div style="display:grid;gap:0.8rem;">
-                <div class="dev-info"><strong>1. Fazer empréstimos</strong><br><small>Abra a página <b>Empréstimos</b>, escaneie o livro e a carteirinha do aluno e confirme o empréstimo.</small></div>
-                <div class="dev-info"><strong>2. Registrar devoluções</strong><br><small>Na lista de empréstimos, use o botão <b>Devolver</b> para encerrar o movimento e atualizar o status.</small></div>
+                <div class="dev-info"><strong>1. Fazer empréstimos</strong><br><small>Na página <b>Empréstimos</b>, identifique o aluno, selecione o livro e leia o QR do exemplar para confirmar a cópia correta.</small></div>
+                <div class="dev-info"><strong>2. Renovar ou devolver</strong><br><small>No painel ou no histórico do aluno, leia o QR do exemplar emprestado. Não é necessário ler novamente a carteirinha do aluno.</small></div>
                 <div class="dev-info"><strong>3. Consultar acervo</strong><br><small>Na página <b>Acervo</b> você encontra livros, exemplares disponíveis e informações rápidas para localizar cada item.</small></div>
                 <div class="dev-info"><strong>4. Ver relatórios</strong><br><small>Se estiver logado como administrador, a página <b>Relatórios</b> mostra gráficos e exportações para análise.</small></div>
               </div>
@@ -557,9 +557,8 @@
   <div class="modal-body">
     <div class="dev-info" id="dev-info"></div>
     <div class="form-group">
-      <button class="btn btn-primary" type="button" onclick="scanDevolutionStudentCard()"><i class="ti ti-id"></i> Ler carteirinha do aluno</button>
       <button class="btn btn-primary" type="button" onclick="scanDevolutionQr()"><i class="ti ti-scan"></i> Ler QR do exemplar</button>
-      <div id="dev-qr-status" role="status" aria-live="polite" style="margin-top:0.5rem;color:var(--muted);">Leia a carteirinha do aluno e o QR do exemplar.</div>
+      <div id="dev-qr-status" role="status" aria-live="polite" style="margin-top:0.5rem;color:var(--muted);">Leia o QR do exemplar emprestado.</div>
     </div>
     <div class="form-group"><label>Observação (opcional)</label><input type="text" id="dev-obs" placeholder="Ex: livro em bom estado..."></div>
   </div>
@@ -572,19 +571,16 @@
   <div class="modal-body">
     <div class="dev-info" id="renew-info"></div>
     <section class="renew-scanner" aria-labelledby="renew-scanner-title">
-      <h3 id="renew-scanner-title"><i class="ti ti-qrcode" aria-hidden="true"></i> Confirme o aluno e o exemplar</h3>
-      <p>Leia novamente a carteirinha do aluno e o QR Code do exemplar que será renovado.</p>
+      <h3 id="renew-scanner-title"><i class="ti ti-qrcode" aria-hidden="true"></i> Confirme o exemplar</h3>
+      <p>Leia o QR Code do exemplar que será renovado.</p>
       <div class="renew-scanner-viewport" id="renew-qr-viewport" aria-hidden="true">
         <i class="ti ti-scan" aria-hidden="true"></i>
         <span>O leitor da câmera será aberto ao tocar no botão</span>
       </div>
-      <button class="btn btn-primary renew-scan-btn" type="button" onclick="scanRenewalStudentCard()">
-        <i class="ti ti-id" aria-hidden="true"></i>Ler carteirinha do aluno
-      </button>
       <button class="btn btn-primary renew-scan-btn" type="button" onclick="scanRenewalQr()">
         <i class="ti ti-camera" aria-hidden="true"></i>Ler QR Code do exemplar
       </button>
-      <div id="renew-qr-status" class="renew-qr-status" role="status" aria-live="polite">Leia a carteirinha do aluno e o QR do exemplar.</div>
+      <div id="renew-qr-status" class="renew-qr-status" role="status" aria-live="polite">Leia o QR individual do exemplar emprestado.</div>
     </section>
     <div class="form-group"><label>Prazo fixo configurado pelo administrador</label><p id="renew-days" aria-live="polite"></p></div>
     <div class="alert alert-blue"><i class="ti ti-calendar-due"></i><span id="renew-new-date-text"></span></div>

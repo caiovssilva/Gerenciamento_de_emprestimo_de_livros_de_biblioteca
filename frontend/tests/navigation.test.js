@@ -216,12 +216,9 @@ vm.runInContext('currentUser = null', context);
     context,
   );
   const borrowFlow = context.startSelfServiceBookScan();
-  await scanCallback({ primary: 'CARD-1' });
-  await new Promise(setImmediate);
   await scanCallback({ primary: 'EXEMPLAR-book-1-EX-001-copy-1' });
   await borrowFlow;
   assert.strictEqual(JSON.stringify(scannedLoanBody), JSON.stringify({
-    student_qr: 'CARD-1',
     exemplar_qr: 'EXEMPLAR-book-1-EX-001-copy-1',
   }));
 
@@ -236,25 +233,16 @@ vm.runInContext('currentUser = null', context);
   let renewalRequest = null;
   let returnRequest = null;
   let selfServiceScanStarts = 0;
-  let cardScanCallback;
-  let returnCardVerification = null;
+  let exemplarScanCallback;
   const selfServiceDialogs = [];
   const dialogResponses = [];
   context.API.auth = {
     selfServiceRenewLoan: async (...args) => { renewalRequest = args; },
     selfServiceReturnLoan: async (...args) => { returnRequest = args; },
-    selfServiceVerifyReturnCard: async (...args) => {
-      returnCardVerification = args;
-      const proofCode = args[2].find((code) => code === 'CARD-1');
-      if (!proofCode) {
-        throw new Error('Leia a carteirinha do aluno deste empréstimo.');
-      }
-      return { proof_code: proofCode };
-    },
   };
   context.QRScanner.start = async (_input, callback, options) => {
     selfServiceScanStarts += 1;
-    cardScanCallback = callback;
+    exemplarScanCallback = callback;
     assert.strictEqual(options.suppressToasts, true);
   };
   let historyRefreshes = 0;
@@ -271,58 +259,48 @@ vm.runInContext('currentUser = null', context);
 
   dialogResponses.push(false);
   await context.operateSelfServiceLoan('loan-self-service', 'renew');
-  assert.match(selfServiceDialogs[0].message, /Leia novamente a carteirinha de Ana.*renovar.*Livro: Livro do empréstimo.*Exemplar: #005/s);
-  assert.strictEqual(selfServiceDialogs[0].options.confirmText, 'Ler carteirinha');
+  assert.match(selfServiceDialogs[0].message, /Leia o QR do exemplar.*renovar.*Livro: Livro do empréstimo.*Exemplar: #005/s);
+  assert.strictEqual(selfServiceDialogs[0].options.confirmText, 'Ler QR');
   assert.strictEqual(selfServiceDialogs[0].options.cancelText, 'Cancelar');
   assert.strictEqual(renewalRequest, null, 'responder não cancela a renovação');
 
   dialogResponses.push(true);
   const renewFlow = context.operateSelfServiceLoan('loan-self-service', 'renew');
   await new Promise(setImmediate);
-  await cardScanCallback({ primary: 'CARD-1' });
+  await exemplarScanCallback({ primary: 'EXEMPLAR-copy-self-service' });
   await renewFlow;
   assert.strictEqual(JSON.stringify(renewalRequest), JSON.stringify([
     'student-token',
     'loan-self-service',
-    { student_qr: 'CARD-1' },
+    { exemplar_qr: 'EXEMPLAR-copy-self-service' },
   ]));
 
-  dialogResponses.push(true, false);
-  const wrongCardFlow = context.operateSelfServiceLoan('loan-self-service', 'return');
+  dialogResponses.push(true);
+  const wrongExemplarFlow = context.operateSelfServiceLoan('loan-self-service', 'return');
   await new Promise(setImmediate);
-  await cardScanCallback({ primary: 'CARD-2', codes: ['CARD-2'] });
-  await wrongCardFlow;
-  assert.strictEqual(JSON.stringify(returnCardVerification), JSON.stringify([
-    'student-token', 'loan-self-service', ['CARD-2'],
-  ]));
-  assert.strictEqual(returnRequest, null, 'carteirinha errada nunca devolve o livro');
-  assert.match(selfServiceDialogs.at(-1).message, /carteirinha do aluno deste empréstimo/);
+  await exemplarScanCallback({ primary: 'EXEMPLAR-another-copy' });
+  await wrongExemplarFlow;
+  assert.strictEqual(returnRequest, null, 'QR de outro exemplar nunca devolve o livro');
 
   dialogResponses.push(true, false);
   const cancelledReturnFlow = context.operateSelfServiceLoan('loan-self-service', 'return');
   await new Promise(setImmediate);
-  await cardScanCallback({ primary: 'CARD-1', codes: ['CARD-1'] });
+  await exemplarScanCallback({ primary: 'EXEMPLAR-copy-self-service' });
   await cancelledReturnFlow;
-  assert.strictEqual(JSON.stringify(returnCardVerification), JSON.stringify([
-    'student-token', 'loan-self-service', ['CARD-1'],
-  ]));
   assert.strictEqual(returnRequest, null, 'não na confirmação cancela a devolução');
   assert.strictEqual(selfServiceDialogs.at(-1).options.cancelText, 'Não');
 
   dialogResponses.push(true, true);
   const returnFlow = context.operateSelfServiceLoan('loan-self-service', 'return');
   await new Promise(setImmediate);
-  await cardScanCallback({ primary: 'CARD-1', codes: ['CARD-1'] });
+  await exemplarScanCallback({ primary: 'EXEMPLAR-copy-self-service' });
   await returnFlow;
-  assert.strictEqual(JSON.stringify(returnCardVerification), JSON.stringify([
-    'student-token', 'loan-self-service', ['CARD-1'],
-  ]));
   assert.strictEqual(JSON.stringify(returnRequest), JSON.stringify([
     'student-token',
     'loan-self-service',
-    { proof_code: 'CARD-1' },
+    { exemplar_qr: 'EXEMPLAR-copy-self-service' },
   ]));
-  assert.strictEqual(selfServiceScanStarts, 4, 'cada operação iniciada lê novamente a carteirinha');
+  assert.strictEqual(selfServiceScanStarts, 4, 'cada operação lê novamente o QR do exemplar');
   assert.strictEqual(historyRefreshes, 2, 'o histórico atualiza após renovar e devolver');
 
   const selectedLoan = {
@@ -355,15 +333,10 @@ vm.runInContext('currentUser = null', context);
   context.Utils.toast = () => {};
   await context.openLoanScanner();
   await returnCallback({ primary: 'BOOK-1' });
-  assert.strictEqual(vm.runInContext('pendingReturnLoanId', context), null, 'QR genérico não seleciona uma cópia para devolução');
+  assert.strictEqual(openedDevolution, null, 'QR genérico não seleciona uma cópia para devolução');
   await returnCallback({ primary: selectedQr });
-  assert.strictEqual(vm.runInContext('pendingReturnLoanId', context), 'loan-1');
-  await returnCallback({ primary: otherQr });
-  assert.strictEqual(vm.runInContext('pendingReturnLoanId', context), 'loan-1', 'uma segunda leitura não troca o exemplar travado');
-  await returnCallback({ primary: 'CARD-1' });
   assert.deepStrictEqual(openedDevolution, { loanId: 'loan-1' });
   assert.strictEqual(vm.runInContext('pendingDevolutionQr', context), selectedQr);
-  assert.strictEqual(vm.runInContext('pendingDevolutionStudentQr', context), 'CARD-1');
   assert.strictEqual(directReturnCalls, 0, 'a carteirinha abre confirmação em vez de devolver sem revisão');
 
   const qrLogins = [];

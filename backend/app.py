@@ -180,6 +180,8 @@ def restrict_self_service_api():
         return jsonify({"error": "O Autoatendimento está desativado pelo administrador."}), 403
     if request.path == "/api/auth/self-service/history" and request.method == "GET":
         return None
+    if request.path.startswith("/api/books/cover-image/") and request.method == "GET":
+        return None
     if request.path == "/api/auth/self-service/verify-return-card" and request.method == "POST":
         if not self_service_operation_allowed("allow_return"):
             return jsonify({"error": "Devoluções pelo Autoatendimento estão desativadas pelo administrador."}), 403

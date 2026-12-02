@@ -154,15 +154,6 @@ def _create_loan_record(body, forced_student_id=None, created_by_override=None):
     if not book_id or not student_id:
         return jsonify({"error":"livro_id e aluno_id são obrigatórios"}),400
     sb = get_client()
-    student_qr = str(body.get("student_qr") or "").strip()
-    if not student_qr:
-        return jsonify({"error":"Leia a carteirinha do aluno antes de registrar o empréstimo."}),400
-    scanned_student = _find_student_by_ref(sb, student_qr)
-    if not scanned_student:
-        return jsonify({"error":"Carteirinha não reconhecida."}),404
-    if str(scanned_student.get("id", "")) != str(student_id):
-        return jsonify({"error":"A carteirinha lida não corresponde ao aluno selecionado."}),403
-
     try:    books = sb_exec(sb.table("livros").select("*").eq("id",book_id))
     except: books = [b for b in read_json(BOOKS_FILE) if b.get("id")==book_id]
     if not books: return jsonify({"error":"Livro não encontrado"}),404
@@ -182,11 +173,21 @@ def _create_loan_record(body, forced_student_id=None, created_by_override=None):
         exemplar_info = match
     else:
         exemplar_info = avail[0]
+    exemplar_id_override = body.get("exemplar_id", "").strip()
+    exemplar_qr = str(body.get("exemplar_qr") or "").strip()
+    if not exemplar_qr:
+        return jsonify({"error":"Leia o QR do exemplar para registrar o empréstimo."}),400
+    if not _matches_loan_exemplar_qr({
+        "livro_id": book_id,
+        "exemplar": exemplar_info["code"],
+        "exemplar_id": exemplar_id_override or exemplar_info.get("id"),
+    }, exemplar_qr):
+        return jsonify({"error":"O QR lido não corresponde ao exemplar selecionado."}),403
+
     try:    aluno = sb_exec(sb.table("alunos").select("id").eq("id",student_id))
     except: aluno = [a for a in read_json(ALUNOS_FILE) if a.get("id")==student_id]
     if not aluno: return jsonify({"error":"Aluno não encontrado"}),404
     dt = body.get("data_emprestimo") or today_str()
-    exemplar_id_override = body.get("exemplar_id", "").strip()
     payload = {"id":new_id(),"livro_id":book_id,"aluno_id":student_id,"exemplar":exemplar_info["code"],
                "exemplar_id": exemplar_id_override or exemplar_info["id"],
                "data_emprestimo":dt,"data_devolucao_prevista":add_days(dt,days),
@@ -219,21 +220,11 @@ def renew_loan(loan_id, trusted_self_service=False):
     if not loans: return jsonify({"error":"Empréstimo não encontrado"}),404
     loan = loans[0]
     if loan.get("devolvido_em"): return jsonify({"error":"Empréstimo já foi devolvido — não é possível renovar"}),409
-    if not trusted_self_service:
-        student_qr = str(body.get("student_qr") or "").strip()
-        if not student_qr:
-            return jsonify({"error":"Leia a carteirinha do aluno para confirmar a renovação."}),400
-        student = _find_student_by_ref(sb, student_qr)
-        if not student:
-            return jsonify({"error":"Carteirinha não reconhecida."}),404
-        if str(student.get("id", "")) != str(loan.get("aluno_id", "")):
-            return jsonify({"error":"A carteirinha lida não corresponde ao aluno deste empréstimo."}),403
-
-        exemplar_qr = body.get("exemplar_qr")
-        if not exemplar_qr:
-            return jsonify({"error":"Leia o QR do exemplar emprestado para confirmar a renovação."}),400
-        if not _matches_loan_exemplar_qr(loan, exemplar_qr):
-            return jsonify({"error":"O QR lido não corresponde ao exemplar deste empréstimo."}),403
+    exemplar_qr = str(body.get("exemplar_qr") or "").strip()
+    if not exemplar_qr:
+        return jsonify({"error":"Leia o QR do exemplar emprestado para confirmar a renovação."}),400
+    if not _matches_loan_exemplar_qr(loan, exemplar_qr):
+        return jsonify({"error":"O QR lido não corresponde ao exemplar deste empréstimo."}),403
 
     base = loan.get("data_devolucao_prevista") or today_str()
     nova_data = add_days(base, days)
@@ -278,21 +269,11 @@ def return_loan(loan_id, trusted_self_service=False):
     if not loans: return jsonify({"error":"Empréstimo não encontrado"}),404
     if loans[0].get("devolvido_em"): return jsonify({"error":"Empréstimo já foi devolvido"}),409
 
-    if not trusted_self_service:
-        student_qr = str(body.get("student_qr") or "").strip()
-        if not student_qr:
-            return jsonify({"error":"Leia a carteirinha do aluno para confirmar a devolução."}),400
-        student = _find_student_by_ref(sb, student_qr)
-        if not student:
-            return jsonify({"error":"Carteirinha não reconhecida."}),404
-        if str(student.get("id", "")) != str(loans[0].get("aluno_id", "")):
-            return jsonify({"error":"A carteirinha lida não corresponde ao aluno deste empréstimo."}),403
-
-        exemplar_qr = body.get("exemplar_qr")
-        if not exemplar_qr:
-            return jsonify({"error":"Leia o QR do exemplar emprestado para confirmar a devolução."}),400
-        if not _matches_loan_exemplar_qr(loans[0], exemplar_qr):
-            return jsonify({"error":"O QR lido não corresponde ao exemplar deste empréstimo."}),403
+    exemplar_qr = str(body.get("exemplar_qr") or "").strip()
+    if not exemplar_qr:
+        return jsonify({"error":"Leia o QR do exemplar emprestado para confirmar a devolução."}),400
+    if not _matches_loan_exemplar_qr(loans[0], exemplar_qr):
+        return jsonify({"error":"O QR lido não corresponde ao exemplar deste empréstimo."}),403
 
     upd = {"devolvido_em": body.get("devolvido_em") or today_str(), "observacao": body.get("observacao","") or ""}
     def active_return_update_query():

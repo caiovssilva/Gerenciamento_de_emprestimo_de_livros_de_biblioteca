@@ -8,14 +8,10 @@
 
 let currentUser = null; // { role:'admin'|'librarian', login, name, student? }
 const SELF_SERVICE_PERMISSION_KEYS = ["enabled", "allow_borrow", "allow_return", "allow_renew"];
-let pendingLoan = { book:null, exemplar:null, student:null, exemplarId:null, studentQr:null };
+let pendingLoan = { book:null, exemplar:null, student:null, exemplarId:null, exemplarQr:null };
 let pendingDevolutionId = null;
-let pendingDevolutionStudentQr = null;
-let pendingReturnLoanId = null;
-let pendingReturnExemplarQr = null;
 let pendingDevolutionQr = null;
 let scannedLoanStudentId = null;
-let pendingRenewalStudentQr = null;
 let _historyStudentId = null; // ID do aluno cujo histórico está aberto no momento
 let selfServiceHistory = [];
 let selfServiceSettings = {
@@ -967,29 +963,24 @@ async function operateSelfServiceLoan(loanId, action) {
 
   const actionLabel = action === "renew" ? "renovar" : "devolver";
   const confirmed = await Utils.confirmDialog(
-    `Leia novamente a carteirinha de ${currentUser.name || "—"} para ${actionLabel} este empréstimo.\nLivro: ${loan.book_title || "—"}\nExemplar: #${loan.exemplar || "—"}`,
+    `Leia o QR do exemplar para ${actionLabel} este empréstimo.\nLivro: ${loan.book_title || "—"}\nExemplar: #${loan.exemplar || "—"}`,
     {
-      title: "Ler carteirinha do aluno",
-      confirmText: "Ler carteirinha",
+      title: "Ler QR do exemplar",
+      confirmText: "Ler QR",
       cancelText: "Cancelar",
     },
   );
   if (!confirmed) return;
 
   try {
-    const studentQr = await scanSelfServiceStudentCard();
-    if (!studentQr) return;
+    const exemplarQr = await scanSelfServiceExemplarQr(loan);
+    if (!exemplarQr) return;
 
     if (action === "renew") {
-      await API.auth.selfServiceRenewLoan(currentUser.accessToken, loan.loan_id, { student_qr: studentQr });
+      await API.auth.selfServiceRenewLoan(currentUser.accessToken, loan.loan_id, { exemplar_qr: exemplarQr });
     } else {
-      const verifiedProof = await API.auth.selfServiceVerifyReturnCard(
-        currentUser.accessToken,
-        loan.loan_id,
-        [studentQr],
-      );
       const returnConfirmed = await Utils.confirmDialog(
-        `Carteirinha confirmada.\nLivro: ${loan.book_title || "—"}\nExemplar: #${loan.exemplar || "—"}\n\nConfirma devolver?`,
+        `QR do exemplar confirmado.\nLivro: ${loan.book_title || "—"}\nExemplar: #${loan.exemplar || "—"}\n\nConfirma devolver?`,
         {
           title: "Confirmar devolução",
           confirmText: "Sim, devolver",
@@ -998,7 +989,7 @@ async function operateSelfServiceLoan(loanId, action) {
         },
       );
       if (!returnConfirmed) return;
-      await API.auth.selfServiceReturnLoan(currentUser.accessToken, loan.loan_id, { proof_code: verifiedProof.proof_code });
+      await API.auth.selfServiceReturnLoan(currentUser.accessToken, loan.loan_id, { exemplar_qr: exemplarQr });
     }
     await loadSelfServiceHistory();
   } catch (error) {
@@ -1010,10 +1001,7 @@ async function operateSelfServiceLoan(loanId, action) {
   }
 }
 
-function scanSelfServiceStudentCard() {
-  if (!currentUser?.studentId) {
-    return Promise.reject(new Error("Não foi possível identificar seu cadastro. Saia e leia novamente a carteirinha."));
-  }
+function scanSelfServiceExemplarQr(loan) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const finish = (code) => {
@@ -1022,17 +1010,14 @@ function scanSelfServiceStudentCard() {
       resolve(code);
     };
 
-    QRScanner.start(null, async (result) => {
-      const codes = [...new Set([
-        result?.primary,
-        ...(Array.isArray(result?.codes) ? result.codes : []),
-      ].map(code => String(code || "").trim()).filter(Boolean))];
-      if (codes.length) {
-        finish(codes[0]);
-        return;
+    QRScanner.start(null, (result) => {
+      const code = String(result?.primary || "").trim();
+      if (!_matchesDevolutionQr(loan, code)) {
+        Utils.toast("O QR não corresponde ao exemplar deste empréstimo.", "error");
+        finish(null);
+      } else {
+        finish(code);
       }
-      Utils.toast("Não foi possível ler a carteirinha. Tente novamente.", "error");
-      finish(null);
     }, {
       suppressToasts: true,
       onError: (error) => {
@@ -1056,18 +1041,8 @@ async function startSelfServiceBookScan() {
     return;
   }
 
-  if (!currentUser.studentId) {
-    if (status) status.textContent = "Não foi possível identificar seu cadastro. Saia e leia novamente a carteirinha.";
-    return;
-  }
-  if (status) status.textContent = "Leia novamente sua carteirinha para iniciar o empréstimo.";
+  if (status) status.textContent = "Aponte a câmera para o QR individual do exemplar.";
   try {
-    const studentQr = await scanSelfServiceStudentCard();
-    if (!studentQr) {
-      if (status) status.textContent = "Carteirinha não confirmada. Tente novamente.";
-      return;
-    }
-    if (status) status.textContent = "Agora leia o QR Code individual do exemplar.";
     await QRScanner.start(null, async (result) => {
       const code = String(result?.primary || "").trim();
       if (!code) {
@@ -1082,7 +1057,7 @@ async function startSelfServiceBookScan() {
       }
       if (status) status.textContent = "Validando o exemplar cadastrado...";
       try {
-        await API.auth.selfServiceCreateLoan(currentUser.accessToken, { student_qr: studentQr, exemplar_qr: code });
+        await API.auth.selfServiceCreateLoan(currentUser.accessToken, { exemplar_qr: code });
         if (status) status.textContent = "Empréstimo registrado. Seu histórico foi atualizado.";
         Utils.toast("Empréstimo registrado com sucesso.", "success");
         await loadSelfServiceHistory();
@@ -1170,7 +1145,6 @@ function _findBookByIdOrIsbn(identifier) {
 function setLoanStudent(student) {
   if (!student) {
     pendingLoan.student = null;
-    pendingLoan.studentQr = null;
     const infoEl = Utils.el("student-result");
     if (infoEl) infoEl.innerHTML = `<span style="color:var(--red)"><i class="ti ti-alert-circle"></i> Aluno não encontrado.</span>`;
     return;
@@ -1191,6 +1165,7 @@ function setLoanStudent(student) {
 function lookupBook() {
   const inputVal = Utils.el("isbn-input").value.trim();
   const q = normalizeQueryValue(inputVal);
+  pendingLoan.exemplarQr = null;
   if (!q) return;
   
   // Verifica se é um QR de exemplar
@@ -1240,6 +1215,7 @@ function lookupBook() {
     infoEl.innerHTML = `<div class="book-found"><strong>${found.titulo||found.title}</strong> — ${found.autor||found.author} ${genBadge}
        <br><small>Exemplar #${scannedExemplar} identificado pelo QR</small></div>`;
     selectExemplar(found.id, scannedExemplar, null, scannedExemplarId);
+    pendingLoan.exemplarQr = inputVal;
     return;
   } else if (scannedExemplar && !dispEx.includes(scannedExemplar)) {
     infoEl.innerHTML = `<div style="color:var(--red)"><i class="ti ti-alert-circle"></i> O exemplar #${scannedExemplar} não está disponível ou já foi emprestado.</div>`;
@@ -1264,12 +1240,12 @@ function selectExemplar(bookId, ex, btn, exemplarId) {
   pendingLoan.book     = Store.bookById(bookId);
   pendingLoan.exemplar = ex;
   pendingLoan.exemplarId = exemplarId || null;
+  pendingLoan.exemplarQr = null;
   Utils.qsa(".book-found .btn-sm").forEach(b => b.classList.remove("btn-primary"));
   btn?.classList.add("btn-primary");
 }
 
 function lookupStudent() {
-  pendingLoan.studentQr = null;
   const q = normalizeQueryValue(Utils.el("student-input").value);
   if (!q) return;
   const studs = Store.students();
@@ -1305,7 +1281,6 @@ async function scanLoanStudent() {
       }
       if (input) input.value = student.carteirinha||student.card||student.id;
       setLoanStudent(student);
-      pendingLoan.studentQr = code;
       showStudentHistory(student.id);
       Utils.toast(`Aluno identificado: ${student.nome||student.name}`, 'success');
       return;
@@ -1329,7 +1304,7 @@ async function confirmLoan() {
   if (!pendingLoan.book)    { Utils.toast("Selecione um livro.",  "error"); return; }
   if (!pendingLoan.exemplar){ Utils.toast("Selecione um exemplar.","error"); return; }
   if (!pendingLoan.student) { Utils.toast("Selecione um aluno.", "error"); return; }
-  if (!pendingLoan.studentQr) { Utils.toast("Leia a carteirinha do aluno antes de registrar o empréstimo.", "error"); return; }
+  if (!pendingLoan.exemplarQr) { Utils.toast("Leia o QR individual do exemplar antes de registrar o empréstimo.", "error"); return; }
   const days = currentUser?.role === "admin"
     ? parseInt(Utils.el("loan-days").value) || configuredLoanDays()
     : configuredLoanDays();
@@ -1340,7 +1315,7 @@ async function confirmLoan() {
     const payload = {
       livro_id: pendingLoan.book.id,
       aluno_id: pendingLoan.student.id,
-      student_qr: pendingLoan.studentQr,
+      exemplar_qr: pendingLoan.exemplarQr,
       exemplar: pendingLoan.exemplar,
       dias: days, data_emprestimo: date,
       observacao: obs, criado_por: currentUser?.login||"sistema",
@@ -1376,7 +1351,7 @@ async function confirmLoan() {
 }
 
 function resetLoanForm() {
-  pendingLoan = { book:null, exemplar:null, student:null, exemplarId:null, studentQr:null };
+  pendingLoan = { book:null, exemplar:null, student:null, exemplarId:null, exemplarQr:null };
   ["isbn-input","student-input","loan-obs"].forEach(id => { const el=Utils.el(id); if(el) el.value=""; });
   Utils.el("loan-date").value = Utils.today();
   updateLoanDaysControl();
@@ -1393,13 +1368,12 @@ function openDevolution(loanId) {
   const book = Store.bookById(loan.livro_id);
   const stud = Store.studentById(loan.aluno_id);
   pendingDevolutionId = loanId;
-  pendingDevolutionStudentQr = null;
   pendingDevolutionQr = null;
   Utils.el("dev-info").innerHTML = `
     <strong>${stud?.nome||stud?.name||"—"}</strong> — ${book?.titulo||book?.title||"—"}
     <br><small>Exemplar #${loan.exemplar} · Previsto: ${Utils.fmtDate(loan.data_devolucao_prevista)}</small>`;
   Utils.el("dev-obs").value = "";
-  Utils.el("dev-qr-status").textContent = "Leia a carteirinha do aluno e o QR do exemplar.";
+  Utils.el("dev-qr-status").textContent = "Leia o QR do exemplar emprestado.";
   Utils.el("dev-confirm-btn").disabled = true;
   Utils.openModal("modal-devolution");
 }
@@ -1424,7 +1398,7 @@ function _matchesDevolutionQr(loan, code) {
     return /^\d+$/.test(normalized) ? String(Number(normalized)) : normalized.toLocaleLowerCase();
   };
 
-  return parsed.bookId.trim().toLocaleLowerCase() === String(loan.livro_id ?? "").trim().toLocaleLowerCase()
+  return parsed.bookId.trim().toLocaleLowerCase() === String(loan.livro_id ?? loan.book_id ?? "").trim().toLocaleLowerCase()
     && normalizeCode(parsed.exemplar) === normalizeCode(loan.exemplar);
 }
 
@@ -1470,54 +1444,26 @@ async function scanDevolutionQr() {
     }
 
     pendingDevolutionQr = verifiedQr;
-    status.textContent = pendingDevolutionStudentQr
-      ? "Carteirinha e QR do exemplar confirmados."
-      : "QR do exemplar confirmado. Agora leia a carteirinha do aluno.";
-    Utils.el("dev-confirm-btn").disabled = !pendingDevolutionStudentQr;
-  });
-}
-
-async function scanDevolutionStudentCard() {
-  const loan = Store.loanById(pendingDevolutionId);
-  if (!loan || loan.devolvido_em) return;
-  const status = Utils.el("dev-qr-status");
-  status.textContent = "Aponte a câmera para a carteirinha do aluno.";
-  await QRScanner.start(null, async (result) => {
-    const code = String(result?.primary || "").trim();
-    const scanned = await resolveQRCodeAsync(code);
-    if (scanned.type !== "student" || String(scanned.data?.id || "") !== String(loan.aluno_id)) {
-      pendingDevolutionStudentQr = null;
-      status.textContent = "A carteirinha não corresponde ao aluno deste empréstimo.";
-      Utils.el("dev-confirm-btn").disabled = true;
-      Utils.toast("Leia a carteirinha do aluno associado a este empréstimo.", "error");
-      return;
-    }
-
-    pendingDevolutionStudentQr = code;
-    status.textContent = pendingDevolutionQr
-      ? "Carteirinha e QR do exemplar confirmados."
-      : "Carteirinha confirmada. Agora leia o QR do exemplar.";
-    Utils.el("dev-confirm-btn").disabled = !pendingDevolutionQr;
+    status.textContent = "QR do exemplar confirmado.";
+    Utils.el("dev-confirm-btn").disabled = false;
   });
 }
 
 async function confirmDevolution() {
   if (!pendingDevolutionId) return;
-  if (!pendingDevolutionQr || !pendingDevolutionStudentQr) {
-    Utils.toast("Leia a carteirinha do aluno e o QR do exemplar antes de confirmar.", "error");
+  if (!pendingDevolutionQr) {
+    Utils.toast("Leia o QR do exemplar antes de confirmar.", "error");
     return;
   }
   const obs = Utils.el("dev-obs").value.trim();
   try {
     await API.loans.return(pendingDevolutionId, {
       observacao: obs,
-      student_qr: pendingDevolutionStudentQr,
       exemplar_qr: pendingDevolutionQr,
     });
     Utils.toast("Devolução registrada!", "success");
     Utils.closeModal("modal-devolution");
     pendingDevolutionId = null;
-    pendingDevolutionStudentQr = null;
     pendingDevolutionQr = null;
     await syncData(); Charts.refresh();
     _refreshOpenStudentHistory();
@@ -1540,12 +1486,11 @@ function openRenewal(loanId) {
   const stud = Store.studentById(loan.aluno_id);
   pendingRenewalId = loanId;
   pendingRenewalQr = null;
-  pendingRenewalStudentQr = null;
   Utils.el("renew-info").innerHTML = `
     <strong>${stud?.nome||stud?.name||"—"}</strong> — ${book?.titulo||book?.title||"—"}
     <br><small>Exemplar #${loan.exemplar} · Prazo atual: ${Utils.fmtDate(loan.data_devolucao_prevista)}</small>`;
   Utils.el("renew-days").textContent = `${selfServiceSettings.renewal_days} dias`;
-  Utils.el("renew-qr-status").textContent = "Leia a carteirinha do aluno e o QR do exemplar.";
+  Utils.el("renew-qr-status").textContent = "Leia o QR individual do exemplar emprestado.";
   Utils.el("renew-confirm-btn").disabled = true;
   _updateRenewalPreview();
   Utils.openModal("modal-renewal");
@@ -1569,35 +1514,9 @@ async function scanRenewalQr() {
     }
 
     pendingRenewalQr = code;
-    status.textContent = pendingRenewalStudentQr
-      ? "Carteirinha e QR do exemplar confirmados. A renovação pode ser concluída."
-      : "QR do exemplar confirmado. Agora leia a carteirinha do aluno.";
-    Utils.el("renew-confirm-btn").disabled = !pendingRenewalStudentQr;
+    status.textContent = "QR do exemplar confirmado. A renovação pode ser concluída.";
+    Utils.el("renew-confirm-btn").disabled = false;
     Utils.toast("Livro confirmado pelo QR Code.", "success");
-  });
-}
-
-async function scanRenewalStudentCard() {
-  const loan = Store.loanById(pendingRenewalId);
-  if (!loan || loan.devolvido_em) return;
-  const status = Utils.el("renew-qr-status");
-  status.textContent = "Aponte a câmera para a carteirinha do aluno.";
-  await QRScanner.start(null, async (result) => {
-    const code = String(result?.primary || "").trim();
-    const scanned = await resolveQRCodeAsync(code);
-    if (scanned.type !== "student" || String(scanned.data?.id || "") !== String(loan.aluno_id)) {
-      pendingRenewalStudentQr = null;
-      status.textContent = "A carteirinha não corresponde ao aluno deste empréstimo.";
-      Utils.el("renew-confirm-btn").disabled = true;
-      Utils.toast("Leia a carteirinha do aluno associado a este empréstimo.", "error");
-      return;
-    }
-
-    pendingRenewalStudentQr = code;
-    status.textContent = pendingRenewalQr
-      ? "Carteirinha e QR do exemplar confirmados. A renovação pode ser concluída."
-      : "Carteirinha confirmada. Agora leia o QR do exemplar.";
-    Utils.el("renew-confirm-btn").disabled = !pendingRenewalQr;
   });
 }
 
@@ -1615,22 +1534,20 @@ async function confirmRenewal() {
     return;
   }
   if (!pendingRenewalId) return;
-  if (!pendingRenewalQr || !pendingRenewalStudentQr) {
-    Utils.toast("Leia a carteirinha do aluno e o QR do exemplar antes de renovar.", "error");
+  if (!pendingRenewalQr) {
+    Utils.toast("Leia o QR do exemplar antes de renovar.", "error");
     return;
   }
   const days = selfServiceSettings.renewal_days;
   try {
     await API.loans.renew(pendingRenewalId, {
       dias: days,
-      student_qr: pendingRenewalStudentQr,
       exemplar_qr: pendingRenewalQr,
     });
     Utils.toast(`Empréstimo renovado por +${days} dias!`, "success");
     Utils.closeModal("modal-renewal");
     pendingRenewalId = null;
     pendingRenewalQr = null;
-    pendingRenewalStudentQr = null;
     await syncData(); Charts.refresh();
     _refreshOpenStudentHistory();
     renderLoanScanPanel();
@@ -1715,31 +1632,6 @@ async function openLoanScanner() {
 
     const scanned = await resolveQRCodeAsync(code);
     if (scanned.type === "student" && scanned.data?.id) {
-      if (pendingReturnLoanId) {
-        const loan = Store.loanById(pendingReturnLoanId);
-        if (loan && !loan.devolvido_em && String(loan.aluno_id) === String(scanned.data.id)) {
-          if (!pendingReturnExemplarQr || !_matchesDevolutionQr(loan, pendingReturnExemplarQr)) {
-            Utils.toast("O QR selecionado não corresponde ao exemplar deste empréstimo.", "error");
-            return;
-          }
-          const loanId = pendingReturnLoanId;
-          const exemplarQr = pendingReturnExemplarQr;
-          pendingReturnLoanId = null;
-          pendingReturnExemplarQr = null;
-          openDevolution(loanId);
-          pendingDevolutionStudentQr = code;
-          pendingDevolutionQr = exemplarQr;
-          Utils.el("dev-qr-status").textContent = "Carteirinha e exemplar confirmados. Confira os dados antes de concluir.";
-          Utils.el("dev-confirm-btn").disabled = false;
-          Utils.toast("Carteirinha confirmada. Confira o livro e o exemplar e confirme a devolução.", "info");
-          return;
-        }
-        if (loan && !loan.devolvido_em) {
-          const borrower = Store.studentById(loan.aluno_id);
-          Utils.toast(`Este exemplar pertence a ${borrower?.nome||borrower?.name||"outro aluno"}.`, "error");
-          return;
-        }
-      }
       scannedLoanStudentId = scanned.data.id;
       if (!Store.studentById(scanned.data.id)) await syncData();
       renderLoanScanPanel();
@@ -1748,14 +1640,6 @@ async function openLoanScanner() {
     }
     if (scanned.type === "book" && scanned.data?.id) {
       const targetExemplar = scanned.data.exemplar || null;
-      if (pendingReturnLoanId) {
-        const pendingLoanRecord = Store.loanById(pendingReturnLoanId);
-        if (pendingLoanRecord && !_matchesDevolutionQr(pendingLoanRecord, code)) {
-          Utils.toast("Já existe um exemplar selecionado. Leia a carteirinha correspondente ou limpe a seleção.", "error");
-          return;
-        }
-      }
-
       if (!targetExemplar) {
         const hasActiveLoans = Store.loans().some((loan) => loan.livro_id === scanned.data.id && !loan.devolvido_em);
         if (hasActiveLoans) {
@@ -1773,16 +1657,13 @@ async function openLoanScanner() {
         return _matchesDevolutionQr(loan, code);
       });
       if (activeLoan) {
-        const borrower = Store.studentById(activeLoan.aluno_id);
-        pendingReturnLoanId = activeLoan.id;
-        pendingReturnExemplarQr = code;
-        scannedLoanStudentId = activeLoan.aluno_id;
-        renderLoanScanPanel();
-        Utils.toast(`📖 Exemplar emprestado para ${borrower?.nome||borrower?.name||"o aluno responsável"}. Leia a carteirinha do aluno para devolver.`, "info");
+        openDevolution(activeLoan.id);
+        pendingDevolutionQr = code;
+        Utils.el("dev-qr-status").textContent = "QR do exemplar confirmado.";
+        Utils.el("dev-confirm-btn").disabled = false;
+        Utils.toast("QR do exemplar confirmado. Confira os dados e confirme a devolução.", "info");
         return;
       }
-      pendingReturnLoanId = null;
-      pendingReturnExemplarQr = null;
       Utils.toast("Este exemplar não corresponde a um empréstimo ativo. Confira o QR lido.", "error");
       return;
     }
@@ -1797,7 +1678,6 @@ async function openLoanScanner() {
 function selectLoanStudent(studentId) {
   const student = Store.studentById(studentId);
   if (!student) return;
-  pendingLoan.studentQr = null;
   scannedLoanStudentId = studentId;
   const studentInput = Utils.el("student-input");
   if (studentInput) studentInput.value = student.card||student.carteirinha||student.id||"";
@@ -1806,8 +1686,6 @@ function selectLoanStudent(studentId) {
 
 function clearLoanScanStudent() {
   scannedLoanStudentId = null;
-  pendingReturnLoanId = null;
-  pendingReturnExemplarQr = null;
   renderLoanScanPanel();
 }
 
@@ -1828,8 +1706,6 @@ function renderLoanScanPanel() {
     return;
   }
 
-  const lockLoan = pendingReturnLoanId ? Store.loanById(pendingReturnLoanId) : null;
-  const lockStudent = lockLoan ? Store.studentById(lockLoan.aluno_id) : null;
   const loans = Store.loans().filter(l => l.aluno_id === student.id).sort((a,b)=>b.data_emprestimo.localeCompare(a.data_emprestimo));
   const active = loans.filter(l => !l.devolvido_em);
   const overdue = active.filter(l => Utils.daysLeft(l.data_devolucao_prevista) < 0);
@@ -1837,18 +1713,9 @@ function renderLoanScanPanel() {
   const status = overdue.length ? `Irregular — ${overdue.length} atraso(s)` : active.length ? `${active.length} empréstimo(s) ativo(s)` : `Regular`;
   const badgeClass = overdue.length ? "badge-red" : active.length ? "badge-amber" : "badge-green";
 
-  const lockBlock = lockLoan && !lockLoan.devolvido_em
-    ? `<div style="margin-bottom:0.9rem;padding:0.8rem;border:1px solid var(--amber);background:rgba(245,158,11,0.12);border-radius:10px;">
-        <div style="font-weight:700;color:var(--amber);margin-bottom:0.25rem;"><i class="ti ti-lock"></i> Exemplar travado para devolução</div>
-        <div><strong>${lockStudent?.nome||lockStudent?.name||"—"}</strong> está com este exemplar.</div>
-        <div style="font-size:0.9rem;color:var(--muted);margin-top:0.2rem;">Leia a carteirinha do aluno para registrar a devolução.</div>
-      </div>`
-    : "";
-
   panel.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;flex-wrap:wrap;">
       <div style="min-width:240px;flex:1;">
-        ${lockBlock}
         <div style="padding:0.75rem;border:1px solid var(--border);border-radius:10px;">
           <div style="font-weight:600;font-size:1rem;margin-bottom:0.25rem;">${student.nome||student.name||"—"}</div>
           <div style="font-size:0.9rem;color:var(--muted);">${student.carteirinha||student.card||student.id.slice(0,8)} · ${student.turma||student.class||"Sem turma"}${room?` · ${room.nome}`:""}</div>

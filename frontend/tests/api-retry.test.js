@@ -5,13 +5,15 @@ const path = require("path");
 
 const calls = [];
 const errors = [];
+const warnings = [];
 const responses = [
   { ok: false, status: 502, body: JSON.stringify({ error: "Bad Gateway" }) },
   { ok: true, status: 200, body: JSON.stringify({ primary: "BOOK-1", type: "book" }) },
 ];
 
 const context = {
-  window: { location: { origin: "https://library.example" } },
+  window: { location: { origin: "https://library.example", hostname: "library.example" } },
+  navigator: { onLine: true },
   fetch: async (url, options) => {
     calls.push({ url, options });
     if (options.signal?.aborted) {
@@ -28,7 +30,10 @@ const context = {
     callback();
     return 0;
   },
-  console: { error: (...args) => errors.push(args) },
+  console: {
+    error: (...args) => errors.push(args),
+    warn: (...args) => warnings.push(args),
+  },
 };
 
 vm.createContext(context);
@@ -83,6 +88,25 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, "../assets/js/api.js"), "ut
     /signal is aborted/,
   );
   assert.strictEqual(errors.length, 2, "requisições annuladas não são erros de API");
+
+  context.navigator.onLine = false;
+  const callsBeforeOfflineRead = calls.length;
+  await assert.rejects(
+    vm.runInContext("API.rooms.list()", context),
+    error => error.code === "NETWORK_UNAVAILABLE" && /Sem conexão/.test(error.message),
+  );
+  assert.strictEqual(calls.length, callsBeforeOfflineRead, "navegadores offline não devem disparar requisições nem retries");
+  assert.strictEqual(errors.length, 2, "falhas de rede esperadas offline não devem gerar logs repetidos");
+
+  context.navigator.onLine = true;
+  context.fetch = async () => { throw new TypeError("Failed to fetch"); };
+  await assert.rejects(
+    vm.runInContext("API.rooms.list()", context),
+    error => error.code === "NETWORK_UNAVAILABLE" && /conectar ao servidor/.test(error.message),
+  );
+  assert.strictEqual(warnings.length, 1, "falhas de conexão devem produzir somente um aviso consolidado");
+  await assert.rejects(vm.runInContext("API.students.list()", context), /conectar ao servidor/);
+  assert.strictEqual(warnings.length, 1, "falhas subsequentes não devem inundar o console");
   console.log("api retry test passed");
 })().catch(error => {
   console.error(error);

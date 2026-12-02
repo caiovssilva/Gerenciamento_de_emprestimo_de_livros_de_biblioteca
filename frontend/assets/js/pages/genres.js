@@ -248,8 +248,7 @@ async function syncGenres({ render = true } = {}) {
     Store.setGenres(genres);
     if (render && Utils.el("page-generos")?.classList.contains("active")) renderGenres();
   } catch(e) {
-    Store.setGenres([]);
-    console.warn("genres sync:", e.message);
+    if (e.code !== "NETWORK_UNAVAILABLE") console.warn("genres sync:", e.message);
     if (render && Utils.el("page-generos")?.classList.contains("active")) renderGenres();
   }
 }

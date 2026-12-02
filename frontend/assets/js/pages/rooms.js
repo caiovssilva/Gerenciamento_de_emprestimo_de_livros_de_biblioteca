@@ -144,8 +144,7 @@ async function syncRooms({ render = true } = {}) {
     Store.setRooms(rooms);
     if (render && Utils.el("page-salas")?.classList.contains("active")) renderRooms();
   } catch(e) {
-    Store.setRooms([]);
-    console.warn("rooms sync:", e.message);
+    if (e.code !== "NETWORK_UNAVAILABLE") console.warn("rooms sync:", e.message);
     if (render && Utils.el("page-salas")?.classList.contains("active")) renderRooms();
   }
 }

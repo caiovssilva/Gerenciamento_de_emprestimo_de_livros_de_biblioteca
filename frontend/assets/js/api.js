@@ -11,14 +11,37 @@ const API_BASE = (() => {
 })();
 
 const DB_READ_RETRY_DELAYS_MS = [250, 750];
+let _networkFailureLogged = false;
+
+function isBrowserOffline() {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+function shouldSkipRequestWhileOffline() {
+  if (!isBrowserOffline()) return false;
+  const hostname = window.location.hostname || "";
+  return !["localhost", "127.0.0.1", "::1"].includes(hostname);
+}
+
+function createNetworkError(cause = null) {
+  const error = new Error(shouldSkipRequestWhileOffline()
+    ? "Sem conexão com a internet. Reconecte-se e tente novamente."
+    : "Não foi possível conectar ao servidor. Verifique a rede e se o sistema está online.");
+  error.code = "NETWORK_UNAVAILABLE";
+  if (cause) error.cause = cause;
+  return error;
+}
 
 async function apiFetch(path, options = {}, retryGatewayErrors = false, attempt = 0) {
+  if (shouldSkipRequestWhileOffline()) throw createNetworkError();
+
   try {
     const res = await fetch(API_BASE + path, {
       headers: { "Content-Type": "application/json", ...(options.headers || {}) },
       cache: "no-store",
       ...options,
     });
+    _networkFailureLogged = false;
     if (res.status === 204) return {};
 
     const rawText = await res.text();
@@ -40,6 +63,7 @@ async function apiFetch(path, options = {}, retryGatewayErrors = false, attempt 
     return data;
   } catch (err) {
     if (options.signal?.aborted || err.name === "AbortError") throw err;
+    if (shouldSkipRequestWhileOffline()) throw createNetworkError(err);
 
     const method = String(options.method || "GET").toUpperCase();
     const retryDatabaseRead = ["GET", "HEAD"].includes(method)
@@ -53,6 +77,16 @@ async function apiFetch(path, options = {}, retryGatewayErrors = false, attempt 
       await new Promise(resolve => setTimeout(resolve, delay));
       return apiFetch(path, options, retryGatewayErrors, attempt + 1);
     }
+
+    if (err.status == null && err.name === "TypeError") {
+      const networkError = createNetworkError(err);
+      if (!_networkFailureLogged) {
+        console.warn("[API] Não foi possível conectar ao servidor.");
+        _networkFailureLogged = true;
+      }
+      throw networkError;
+    }
+
     console.error("[API]", path, err.message || err);
     throw err;
   }

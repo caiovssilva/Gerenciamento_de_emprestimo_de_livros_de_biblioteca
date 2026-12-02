@@ -145,6 +145,52 @@ let _crossInstanceSyncTimer = null;
 let _crossInstanceSyncInFlight = false;
 let _selfServiceSettingsSyncTimer = null;
 let _selfServiceSettingsSyncInFlight = false;
+let _networkListenersRegistered = false;
+
+function isBrowserOffline() {
+  if (typeof navigator === "undefined" || navigator.onLine !== false) return false;
+  const hostname = typeof window !== "undefined" ? window.location?.hostname : "";
+  return !["localhost", "127.0.0.1", "::1"].includes(hostname);
+}
+
+function setCloudConnectionStatus(message, icon = "ti-cloud-off") {
+  const status = Utils.el("cloud-status");
+  if (status) {
+    status.innerHTML = `<span style="color:var(--amber)"><i class="ti ${icon}"></i> ${message}</span>`;
+  }
+}
+
+function handleBrowserOffline() {
+  if (!isBrowserOffline()) return;
+  setCloudConnectionStatus("Sem conexão de rede — dados já carregados permanecem visíveis.");
+  if (_realtimeEventSource) {
+    _realtimeEventSource.close();
+    _realtimeEventSource = null;
+  }
+}
+
+function handleBrowserOnline() {
+  setCloudConnectionStatus("Conexão restaurada — atualizando dados...", "ti-loader");
+  setupRealtimeSync();
+  if (currentUser?.role === "self_service") {
+    loadSelfServiceSettings();
+    loadSelfServiceHistory();
+    return;
+  }
+  if (currentUser) {
+    syncAll({ force: true }).catch(error => {
+      console.warn("Não foi possível atualizar após a reconexão:", error.message);
+    });
+  }
+}
+
+function setupNetworkStatus() {
+  if (_networkListenersRegistered || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+  _networkListenersRegistered = true;
+  window.addEventListener("offline", handleBrowserOffline);
+  window.addEventListener("online", handleBrowserOnline);
+  if (isBrowserOffline()) handleBrowserOffline();
+}
 
 function debounce(fn, wait = 120) {
   let timer = null;
@@ -488,7 +534,9 @@ async function loadSelfServiceSettings() {
     return selfServiceSettings;
   } catch (error) {
     if (status) status.textContent = `Não foi possível carregar os controles: ${error.message}`;
-    console.error("Erro ao carregar controles do Autoatendimento:", error);
+    if (error.code !== "NETWORK_UNAVAILABLE") {
+      console.error("Erro ao carregar controles do Autoatendimento:", error);
+    }
     updateSelfServiceEntryButton();
     updateSelfServiceBorrowButton();
     return null;
@@ -714,8 +762,11 @@ async function syncData({ force = false, render = true } = {}) {
             else failures.push(result.reason);
           });
           if (failures.length) {
-            if (st) st.innerHTML = `<span style="color:var(--amber)"><i class="ti ti-alert-triangle"></i> Alguns dados não puderam ser atualizados</span>`;
-            failures.forEach(error => console.warn("Sincronização de dados interrompida:", error.message));
+            const networkUnavailable = failures.some(error => error.code === "NETWORK_UNAVAILABLE");
+            if (st) st.innerHTML = `<span style="color:var(--amber)"><i class="ti ti-alert-triangle"></i> ${networkUnavailable ? "Servidor indisponível — os dados exibidos podem estar desatualizados" : "Alguns dados não puderam ser atualizados"}</span>`;
+            failures
+              .filter(error => error.code !== "NETWORK_UNAVAILABLE")
+              .forEach(error => console.warn("Sincronização de dados interrompida:", error.message));
             if (render) _renderActivePage();
           } else {
             _lastSuccessfulSyncTs = Date.now();
@@ -723,8 +774,10 @@ async function syncData({ force = false, render = true } = {}) {
             if (render) _renderActivePage();
           }
         } catch (error) {
-          if (st) st.innerHTML = `<span style="color:var(--amber)"><i class="ti ti-alert-triangle"></i> Banco indisponível — aguardando reconexão</span>`;
-          console.warn("Sincronização de dados interrompida:", error.message);
+          if (st) st.innerHTML = `<span style="color:var(--amber)"><i class="ti ti-alert-triangle"></i> ${error.code === "NETWORK_UNAVAILABLE" ? "Servidor indisponível — confira a conexão" : "Banco indisponível — aguardando reconexão"}</span>`;
+          if (error.code !== "NETWORK_UNAVAILABLE") {
+            console.warn("Sincronização de dados interrompida:", error.message);
+          }
           if (render) _renderActivePage();
         }
         const shouldSyncAgain = _forceSyncQueued;
@@ -1867,9 +1920,10 @@ function setupRealtimeSync() {
   _realtimeEventSource = new EventSource("/api/events");
   _realtimeEventSource.onmessage = refreshFromRealtimeEvent;
   _realtimeEventSource.onerror = () => {
-    const status = Utils.el("cloud-status");
-    if (status) {
-      status.innerHTML = `<span style="color:var(--amber)"><i class="ti ti-alert-triangle"></i> Reconectando sincronização...</span>`;
+    if (isBrowserOffline()) {
+      handleBrowserOffline();
+    } else {
+      setCloudConnectionStatus("Canal em tempo real indisponível; atualização periódica continua ativa.", "ti-alert-triangle");
     }
   };
   _realtimeEventSource.onopen = () => {
@@ -1896,6 +1950,7 @@ function setupCrossInstanceSync() {
 // ── Init ──────────────────────────────────────────────────────────────
 document.addEventListener("DOMContentLoaded", async () => {
   Utils.el("database-wait-screen").style.display = "none";
+  setupNetworkStatus();
   loadSelfServiceSettings();
   setupRealtimeSync();
   setupSelfServiceSettingsSync();

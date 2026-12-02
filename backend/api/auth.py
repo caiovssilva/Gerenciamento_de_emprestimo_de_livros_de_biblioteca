@@ -328,7 +328,7 @@ def self_service_logout():
 
 @auth_bp.route("/self-service/verify-return-card", methods=["POST"])
 def self_service_verify_return_card():
-    """Valida a carteirinha do aluno ou o QR do exemplar antes da devolução."""
+    """Valida a releitura da carteirinha do aluno antes da devolução."""
     if not self_service_operation_allowed("allow_return"):
         return jsonify({"error": "Devoluções pelo Autoatendimento estão desativadas pelo administrador."}), 403
     body = request.get_json(force=True) or {}
@@ -338,7 +338,7 @@ def self_service_verify_return_card():
         codes = [body.get("code")]
     codes = list(dict.fromkeys(str(code or "").strip() for code in codes if str(code or "").strip()))
     if not codes:
-        return jsonify({"error": "Leia a carteirinha do aluno ou o QR do exemplar emprestado."}), 400
+        return jsonify({"error": "Leia novamente a carteirinha do aluno para confirmar a devolução."}), 400
     student_id, response, status, loan = _self_service_owned_loan(loan_id, "allow_return")
     if response:
         return response, status
@@ -348,10 +348,10 @@ def self_service_verify_return_card():
         except Exception as error:
             current_app.logger.error("Erro ao verificar identificação para devolução: %s", error)
             return jsonify({"error": "Não foi possível conferir a identificação lida."}), 500
-        if proof:
+        if proof == "student_card":
             return jsonify({"valid": True, "proof": proof, "proof_code": code}), 200
     return jsonify({
-        "error": "O QR não corresponde à carteirinha do aluno nem ao exemplar deste empréstimo.",
+        "error": "Leia a carteirinha do aluno deste empréstimo.",
     }), 403
 
 
@@ -408,6 +408,7 @@ def self_service_history():
 
         return jsonify({
             "student": {
+                "id": student_id,
                 "name": student.get("nome") or student.get("name") or "Aluno",
                 "class": student.get("turma") or student.get("class") or "",
                 "card": student.get("carteirinha") or "",
@@ -463,7 +464,7 @@ def self_service_books():
 
 @auth_bp.route("/self-service/loans", methods=["POST"])
 def self_service_create_loan():
-    """Registra empréstimo associado exclusivamente à carteirinha autenticada."""
+    """Registra empréstimo após reler a carteirinha autenticada e o QR do exemplar."""
     if not self_service_operation_allowed("allow_borrow"):
         return jsonify({"error": "Empréstimos pelo Autoatendimento estão desativados pelo administrador."}), 403
     student_id, error_response = _self_service_student_from_request()
@@ -471,6 +472,13 @@ def self_service_create_loan():
         return error_response
 
     body = request.get_json(force=True) or {}
+    student_qr = str(body.get("student_qr") or "").strip()
+    if not student_qr:
+        return jsonify({"error": "Leia novamente a carteirinha do aluno antes de continuar."}), 400
+    scanned_student = _get_student_by_card(student_qr)
+    if not scanned_student or str(scanned_student.get("id", "")) != student_id:
+        return jsonify({"error": "A carteirinha lida não corresponde ao aluno autenticado."}), 403
+
     exemplar_qr = str(body.get("exemplar_qr") or "").strip()
     if not exemplar_qr:
         return jsonify({"error": "Leia o QR Code do exemplar para continuar."}), 400
@@ -481,7 +489,7 @@ def self_service_create_loan():
     book = resolved.get("data") or {}
     if resolved.get("type") == "student":
         return jsonify({
-            "error": "Esse QR é uma carteirinha de aluno, não um livro. Sua carteirinha já foi lida no acesso; agora leia o QR do livro.",
+            "error": "Esse QR é uma carteirinha de aluno, não um livro. Agora leia o QR do exemplar.",
         }), 400
     if resolved.get("type") != "book":
         return jsonify({"error": "O QR Code não identifica um exemplar cadastrado."}), 400
@@ -507,6 +515,7 @@ def self_service_create_loan():
             "exemplar": exemplar_code,
             "dias": 7,
             "observacao": "",
+            "student_qr": student_qr,
         },
         forced_student_id=student_id,
         created_by_override="autoatendimento",
@@ -569,9 +578,17 @@ def _self_service_owned_loan(loan_id, required_setting):
 
 @auth_bp.route("/self-service/loans/<loan_id>/renew", methods=["POST"])
 def self_service_renew_loan(loan_id):
-    _student_id, response, status, _loan = _self_service_owned_loan(loan_id, "allow_renew")
+    student_id, response, status, _loan = _self_service_owned_loan(loan_id, "allow_renew")
     if response:
         return response, status
+
+    body = request.get_json(force=True) or {}
+    student_qr = str(body.get("student_qr") or "").strip()
+    if not student_qr:
+        return jsonify({"error": "Leia novamente a carteirinha do aluno para renovar."}), 400
+    scanned_student = _get_student_by_card(student_qr)
+    if not scanned_student or str(scanned_student.get("id", "")) != student_id:
+        return jsonify({"error": "A carteirinha lida não corresponde ao aluno autenticado."}), 403
 
     from api.loans import renew_loan
 
@@ -587,14 +604,14 @@ def self_service_return_loan(loan_id):
     body = request.get_json(force=True) or {}
     proof_code = str(body.get("proof_code") or "").strip()
     if not proof_code:
-        return jsonify({"error": "Leia a carteirinha do aluno ou o QR do exemplar."}), 400
+        return jsonify({"error": "Leia novamente a carteirinha do aluno."}), 400
     try:
         proof = _self_service_return_proof(student_id, loan, proof_code)
     except Exception as error:
         current_app.logger.error("Erro ao conferir identificação na devolução: %s", error)
         return jsonify({"error": "Não foi possível conferir a identificação lida."}), 500
-    if not proof:
-        return jsonify({"error": "O QR não corresponde à carteirinha do aluno nem ao exemplar deste empréstimo."}), 403
+    if proof != "student_card":
+        return jsonify({"error": "Leia novamente a carteirinha do aluno para confirmar a devolução."}), 403
 
     from api.loans import return_loan
 

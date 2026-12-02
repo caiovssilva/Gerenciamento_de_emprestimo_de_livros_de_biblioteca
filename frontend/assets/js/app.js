@@ -8,13 +8,14 @@
 
 let currentUser = null; // { role:'admin'|'librarian', login, name, student? }
 const SELF_SERVICE_PERMISSION_KEYS = ["enabled", "allow_borrow", "allow_return", "allow_renew"];
-let pendingLoan = { book:null, exemplar:null, student:null, exemplarId:null };
+let pendingLoan = { book:null, exemplar:null, student:null, exemplarId:null, studentQr:null };
 let pendingDevolutionId = null;
-let pendingDevolutionStudentId = null;
+let pendingDevolutionStudentQr = null;
 let pendingReturnLoanId = null;
 let pendingReturnExemplarQr = null;
 let pendingDevolutionQr = null;
 let scannedLoanStudentId = null;
+let pendingRenewalStudentQr = null;
 let _historyStudentId = null; // ID do aluno cujo histórico está aberto no momento
 let selfServiceHistory = [];
 let selfServiceSettings = {
@@ -891,6 +892,7 @@ async function loadSelfServiceHistory() {
   try {
     const result = await API.auth.selfServiceHistory(currentUser.accessToken);
     const student = result.student || {};
+    currentUser.studentId = student.id || null;
     selfServiceHistory = result.history || [];
     Utils.el("self-service-student-name").textContent = student.name || currentUser.name;
     Utils.el("self-service-student-class").textContent = student.class ? `Turma ${student.class}` : "";
@@ -964,98 +966,86 @@ async function operateSelfServiceLoan(loanId, action) {
   if (!loan || loan.returned_at) return;
 
   const actionLabel = action === "renew" ? "renovar" : "devolver";
-  const showOperationError = async (error) => {
-    const retry = await Utils.confirmDialog(
-      error.message || `Não foi possível ${actionLabel} este empréstimo.`,
-      {
-        title: "Operação não concluída",
-        confirmText: "Tentar novamente",
-        cancelText: "Fechar",
-      },
-    );
-    if (retry) await operateSelfServiceLoan(loanId, action);
-  };
-
-  if (action === "return") {
-    const shouldScanCard = await Utils.confirmDialog(
-      `Leia a carteirinha de ${currentUser.name || "—"} ou o QR do exemplar #${loan.exemplar || "—"} de ${loan.book_title || "este livro"}.`,
-      {
-        title: "Confirmar identificação para devolução",
-        confirmText: "Ler QR",
-        cancelText: "Cancelar",
-      },
-    );
-    if (!shouldScanCard) return;
-
-    try {
-      await QRScanner.start(null, async (result) => {
-        const scannedCodes = [...new Set([
-          result?.primary,
-          ...(Array.isArray(result?.codes) ? result.codes : []),
-        ].map((code) => String(code || "").trim()).filter(Boolean))];
-        let verifiedProof;
-        try {
-          verifiedProof = await API.auth.selfServiceVerifyReturnCard(currentUser.accessToken, loan.loan_id, scannedCodes);
-        } catch (error) {
-          await showOperationError(error);
-          return;
-        }
-
-        const confirmed = await Utils.confirmDialog(
-          `Identificação confirmada.\nAluno: ${currentUser.name || "—"}\nLivro: ${loan.book_title || "—"}\nExemplar: #${loan.exemplar || "—"}\n\nConfirma devolver?`,
-          {
-            title: "Confirmar devolução",
-            confirmText: "Sim, devolver",
-            cancelText: "Não",
-            danger: true,
-          },
-        );
-        if (!confirmed) return;
-
-        try {
-          await API.auth.selfServiceReturnLoan(currentUser.accessToken, loan.loan_id, { proof_code: verifiedProof.proof_code });
-          await loadSelfServiceHistory();
-        } catch (error) {
-          await showOperationError(error);
-        }
-      }, {
-        suppressToasts: true,
-        onError: (error) => { showOperationError(error); },
-      });
-    } catch (error) {
-      await showOperationError(error);
-    }
-    return;
-  }
-
   const confirmed = await Utils.confirmDialog(
-    `Carteirinha: ${currentUser.name || "—"}\nLivro: ${loan.book_title || "—"}\nExemplar: #${loan.exemplar || "—"}\n\nConfirma ${actionLabel}?`,
+    `Leia novamente a carteirinha de ${currentUser.name || "—"} para ${actionLabel} este empréstimo.\nLivro: ${loan.book_title || "—"}\nExemplar: #${loan.exemplar || "—"}`,
     {
-      title: `Confirmar ${actionLabel}`,
-      confirmText: `Sim, ${actionLabel}`,
-      cancelText: "Não",
-      danger: action === "return",
+      title: "Ler carteirinha do aluno",
+      confirmText: "Ler carteirinha",
+      cancelText: "Cancelar",
     },
   );
   if (!confirmed) return;
 
   try {
+    const studentQr = await scanSelfServiceStudentCard();
+    if (!studentQr) return;
+
     if (action === "renew") {
-      await API.auth.selfServiceRenewLoan(currentUser.accessToken, loan.loan_id, {});
+      await API.auth.selfServiceRenewLoan(currentUser.accessToken, loan.loan_id, { student_qr: studentQr });
     } else {
-      await API.auth.selfServiceReturnLoan(currentUser.accessToken, loan.loan_id, {});
+      const verifiedProof = await API.auth.selfServiceVerifyReturnCard(
+        currentUser.accessToken,
+        loan.loan_id,
+        [studentQr],
+      );
+      const returnConfirmed = await Utils.confirmDialog(
+        `Carteirinha confirmada.\nLivro: ${loan.book_title || "—"}\nExemplar: #${loan.exemplar || "—"}\n\nConfirma devolver?`,
+        {
+          title: "Confirmar devolução",
+          confirmText: "Sim, devolver",
+          cancelText: "Não",
+          danger: true,
+        },
+      );
+      if (!returnConfirmed) return;
+      await API.auth.selfServiceReturnLoan(currentUser.accessToken, loan.loan_id, { proof_code: verifiedProof.proof_code });
     }
     await loadSelfServiceHistory();
   } catch (error) {
-    await Utils.confirmDialog(
-      error.message || `Não foi possível ${actionLabel} este empréstimo.`,
-      {
-        title: "Operação não concluída",
-        confirmText: "OK",
-        cancelText: "Fechar",
-      },
-    );
+    await Utils.confirmDialog(error.message || `Não foi possível ${actionLabel} este empréstimo.`, {
+      title: "Operação não concluída",
+      confirmText: "OK",
+      cancelText: "Fechar",
+    });
   }
+}
+
+function scanSelfServiceStudentCard() {
+  if (!currentUser?.studentId) {
+    return Promise.reject(new Error("Não foi possível identificar seu cadastro. Saia e leia novamente a carteirinha."));
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (code) => {
+      if (settled) return;
+      settled = true;
+      resolve(code);
+    };
+
+    QRScanner.start(null, async (result) => {
+      const codes = [...new Set([
+        result?.primary,
+        ...(Array.isArray(result?.codes) ? result.codes : []),
+      ].map(code => String(code || "").trim()).filter(Boolean))];
+      if (codes.length) {
+        finish(codes[0]);
+        return;
+      }
+      Utils.toast("Não foi possível ler a carteirinha. Tente novamente.", "error");
+      finish(null);
+    }, {
+      suppressToasts: true,
+      onError: (error) => {
+        if (settled) return;
+        settled = true;
+        reject(error);
+      },
+    }).catch((error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    });
+  });
 }
 
 async function startSelfServiceBookScan() {
@@ -1066,8 +1056,18 @@ async function startSelfServiceBookScan() {
     return;
   }
 
-  if (status) status.textContent = "Aponte a câmera para o QR Code individual do exemplar.";
+  if (!currentUser.studentId) {
+    if (status) status.textContent = "Não foi possível identificar seu cadastro. Saia e leia novamente a carteirinha.";
+    return;
+  }
+  if (status) status.textContent = "Leia novamente sua carteirinha para iniciar o empréstimo.";
   try {
+    const studentQr = await scanSelfServiceStudentCard();
+    if (!studentQr) {
+      if (status) status.textContent = "Carteirinha não confirmada. Tente novamente.";
+      return;
+    }
+    if (status) status.textContent = "Agora leia o QR Code individual do exemplar.";
     await QRScanner.start(null, async (result) => {
       const code = String(result?.primary || "").trim();
       if (!code) {
@@ -1082,7 +1082,7 @@ async function startSelfServiceBookScan() {
       }
       if (status) status.textContent = "Validando o exemplar cadastrado...";
       try {
-        await API.auth.selfServiceCreateLoan(currentUser.accessToken, { exemplar_qr: code });
+        await API.auth.selfServiceCreateLoan(currentUser.accessToken, { student_qr: studentQr, exemplar_qr: code });
         if (status) status.textContent = "Empréstimo registrado. Seu histórico foi atualizado.";
         Utils.toast("Empréstimo registrado com sucesso.", "success");
         await loadSelfServiceHistory();
@@ -1170,6 +1170,7 @@ function _findBookByIdOrIsbn(identifier) {
 function setLoanStudent(student) {
   if (!student) {
     pendingLoan.student = null;
+    pendingLoan.studentQr = null;
     const infoEl = Utils.el("student-result");
     if (infoEl) infoEl.innerHTML = `<span style="color:var(--red)"><i class="ti ti-alert-circle"></i> Aluno não encontrado.</span>`;
     return;
@@ -1268,6 +1269,7 @@ function selectExemplar(bookId, ex, btn, exemplarId) {
 }
 
 function lookupStudent() {
+  pendingLoan.studentQr = null;
   const q = normalizeQueryValue(Utils.el("student-input").value);
   if (!q) return;
   const studs = Store.students();
@@ -1303,6 +1305,7 @@ async function scanLoanStudent() {
       }
       if (input) input.value = student.carteirinha||student.card||student.id;
       setLoanStudent(student);
+      pendingLoan.studentQr = code;
       showStudentHistory(student.id);
       Utils.toast(`Aluno identificado: ${student.nome||student.name}`, 'success');
       return;
@@ -1326,6 +1329,7 @@ async function confirmLoan() {
   if (!pendingLoan.book)    { Utils.toast("Selecione um livro.",  "error"); return; }
   if (!pendingLoan.exemplar){ Utils.toast("Selecione um exemplar.","error"); return; }
   if (!pendingLoan.student) { Utils.toast("Selecione um aluno.", "error"); return; }
+  if (!pendingLoan.studentQr) { Utils.toast("Leia a carteirinha do aluno antes de registrar o empréstimo.", "error"); return; }
   const days = currentUser?.role === "admin"
     ? parseInt(Utils.el("loan-days").value) || configuredLoanDays()
     : configuredLoanDays();
@@ -1336,6 +1340,7 @@ async function confirmLoan() {
     const payload = {
       livro_id: pendingLoan.book.id,
       aluno_id: pendingLoan.student.id,
+      student_qr: pendingLoan.studentQr,
       exemplar: pendingLoan.exemplar,
       dias: days, data_emprestimo: date,
       observacao: obs, criado_por: currentUser?.login||"sistema",
@@ -1371,7 +1376,7 @@ async function confirmLoan() {
 }
 
 function resetLoanForm() {
-  pendingLoan = { book:null, exemplar:null, student:null, exemplarId:null };
+  pendingLoan = { book:null, exemplar:null, student:null, exemplarId:null, studentQr:null };
   ["isbn-input","student-input","loan-obs"].forEach(id => { const el=Utils.el(id); if(el) el.value=""; });
   Utils.el("loan-date").value = Utils.today();
   updateLoanDaysControl();
@@ -1382,19 +1387,19 @@ function resetLoanForm() {
 }
 
 // ── Devolução ─────────────────────────────────────────────────────────
-function openDevolution(loanId, studentId = null) {
+function openDevolution(loanId) {
   const loan = Store.loanById(loanId);
   if (!loan) return;
   const book = Store.bookById(loan.livro_id);
   const stud = Store.studentById(loan.aluno_id);
   pendingDevolutionId = loanId;
-  pendingDevolutionStudentId = studentId || null;
+  pendingDevolutionStudentQr = null;
   pendingDevolutionQr = null;
   Utils.el("dev-info").innerHTML = `
     <strong>${stud?.nome||stud?.name||"—"}</strong> — ${book?.titulo||book?.title||"—"}
     <br><small>Exemplar #${loan.exemplar} · Previsto: ${Utils.fmtDate(loan.data_devolucao_prevista)}</small>`;
   Utils.el("dev-obs").value = "";
-  Utils.el("dev-qr-status").textContent = "Leia o QR do exemplar emprestado para liberar a confirmação.";
+  Utils.el("dev-qr-status").textContent = "Leia a carteirinha do aluno e o QR do exemplar.";
   Utils.el("dev-confirm-btn").disabled = true;
   Utils.openModal("modal-devolution");
 }
@@ -1465,28 +1470,54 @@ async function scanDevolutionQr() {
     }
 
     pendingDevolutionQr = verifiedQr;
-    status.textContent = "QR do exemplar confirmado.";
-    Utils.el("dev-confirm-btn").disabled = false;
+    status.textContent = pendingDevolutionStudentQr
+      ? "Carteirinha e QR do exemplar confirmados."
+      : "QR do exemplar confirmado. Agora leia a carteirinha do aluno.";
+    Utils.el("dev-confirm-btn").disabled = !pendingDevolutionStudentQr;
+  });
+}
+
+async function scanDevolutionStudentCard() {
+  const loan = Store.loanById(pendingDevolutionId);
+  if (!loan || loan.devolvido_em) return;
+  const status = Utils.el("dev-qr-status");
+  status.textContent = "Aponte a câmera para a carteirinha do aluno.";
+  await QRScanner.start(null, async (result) => {
+    const code = String(result?.primary || "").trim();
+    const scanned = await resolveQRCodeAsync(code);
+    if (scanned.type !== "student" || String(scanned.data?.id || "") !== String(loan.aluno_id)) {
+      pendingDevolutionStudentQr = null;
+      status.textContent = "A carteirinha não corresponde ao aluno deste empréstimo.";
+      Utils.el("dev-confirm-btn").disabled = true;
+      Utils.toast("Leia a carteirinha do aluno associado a este empréstimo.", "error");
+      return;
+    }
+
+    pendingDevolutionStudentQr = code;
+    status.textContent = pendingDevolutionQr
+      ? "Carteirinha e QR do exemplar confirmados."
+      : "Carteirinha confirmada. Agora leia o QR do exemplar.";
+    Utils.el("dev-confirm-btn").disabled = !pendingDevolutionQr;
   });
 }
 
 async function confirmDevolution() {
   if (!pendingDevolutionId) return;
-  if (!pendingDevolutionQr) {
-    Utils.toast("Leia o QR do exemplar antes de confirmar.", "error");
+  if (!pendingDevolutionQr || !pendingDevolutionStudentQr) {
+    Utils.toast("Leia a carteirinha do aluno e o QR do exemplar antes de confirmar.", "error");
     return;
   }
   const obs = Utils.el("dev-obs").value.trim();
   try {
     await API.loans.return(pendingDevolutionId, {
       observacao: obs,
-      student_id: pendingDevolutionStudentId || null,
+      student_qr: pendingDevolutionStudentQr,
       exemplar_qr: pendingDevolutionQr,
     });
     Utils.toast("Devolução registrada!", "success");
     Utils.closeModal("modal-devolution");
     pendingDevolutionId = null;
-    pendingDevolutionStudentId = null;
+    pendingDevolutionStudentQr = null;
     pendingDevolutionQr = null;
     await syncData(); Charts.refresh();
     _refreshOpenStudentHistory();
@@ -1509,11 +1540,12 @@ function openRenewal(loanId) {
   const stud = Store.studentById(loan.aluno_id);
   pendingRenewalId = loanId;
   pendingRenewalQr = null;
+  pendingRenewalStudentQr = null;
   Utils.el("renew-info").innerHTML = `
     <strong>${stud?.nome||stud?.name||"—"}</strong> — ${book?.titulo||book?.title||"—"}
     <br><small>Exemplar #${loan.exemplar} · Prazo atual: ${Utils.fmtDate(loan.data_devolucao_prevista)}</small>`;
   Utils.el("renew-days").textContent = `${selfServiceSettings.renewal_days} dias`;
-  Utils.el("renew-qr-status").textContent = "A leitura do QR é obrigatória para confirmar a renovação.";
+  Utils.el("renew-qr-status").textContent = "Leia a carteirinha do aluno e o QR do exemplar.";
   Utils.el("renew-confirm-btn").disabled = true;
   _updateRenewalPreview();
   Utils.openModal("modal-renewal");
@@ -1537,9 +1569,35 @@ async function scanRenewalQr() {
     }
 
     pendingRenewalQr = code;
-    status.textContent = "QR Code do exemplar confirmado. A renovação pode ser concluída.";
-    Utils.el("renew-confirm-btn").disabled = false;
+    status.textContent = pendingRenewalStudentQr
+      ? "Carteirinha e QR do exemplar confirmados. A renovação pode ser concluída."
+      : "QR do exemplar confirmado. Agora leia a carteirinha do aluno.";
+    Utils.el("renew-confirm-btn").disabled = !pendingRenewalStudentQr;
     Utils.toast("Livro confirmado pelo QR Code.", "success");
+  });
+}
+
+async function scanRenewalStudentCard() {
+  const loan = Store.loanById(pendingRenewalId);
+  if (!loan || loan.devolvido_em) return;
+  const status = Utils.el("renew-qr-status");
+  status.textContent = "Aponte a câmera para a carteirinha do aluno.";
+  await QRScanner.start(null, async (result) => {
+    const code = String(result?.primary || "").trim();
+    const scanned = await resolveQRCodeAsync(code);
+    if (scanned.type !== "student" || String(scanned.data?.id || "") !== String(loan.aluno_id)) {
+      pendingRenewalStudentQr = null;
+      status.textContent = "A carteirinha não corresponde ao aluno deste empréstimo.";
+      Utils.el("renew-confirm-btn").disabled = true;
+      Utils.toast("Leia a carteirinha do aluno associado a este empréstimo.", "error");
+      return;
+    }
+
+    pendingRenewalStudentQr = code;
+    status.textContent = pendingRenewalQr
+      ? "Carteirinha e QR do exemplar confirmados. A renovação pode ser concluída."
+      : "Carteirinha confirmada. Agora leia o QR do exemplar.";
+    Utils.el("renew-confirm-btn").disabled = !pendingRenewalQr;
   });
 }
 
@@ -1557,17 +1615,22 @@ async function confirmRenewal() {
     return;
   }
   if (!pendingRenewalId) return;
-  if (!pendingRenewalQr) {
-    Utils.toast("Leia o QR Code do exemplar antes de confirmar a renovação.", "error");
+  if (!pendingRenewalQr || !pendingRenewalStudentQr) {
+    Utils.toast("Leia a carteirinha do aluno e o QR do exemplar antes de renovar.", "error");
     return;
   }
   const days = selfServiceSettings.renewal_days;
   try {
-    await API.loans.renew(pendingRenewalId, { dias: days, exemplar_qr: pendingRenewalQr });
+    await API.loans.renew(pendingRenewalId, {
+      dias: days,
+      student_qr: pendingRenewalStudentQr,
+      exemplar_qr: pendingRenewalQr,
+    });
     Utils.toast(`Empréstimo renovado por +${days} dias!`, "success");
     Utils.closeModal("modal-renewal");
     pendingRenewalId = null;
     pendingRenewalQr = null;
+    pendingRenewalStudentQr = null;
     await syncData(); Charts.refresh();
     _refreshOpenStudentHistory();
     renderLoanScanPanel();
@@ -1663,7 +1726,8 @@ async function openLoanScanner() {
           const exemplarQr = pendingReturnExemplarQr;
           pendingReturnLoanId = null;
           pendingReturnExemplarQr = null;
-          openDevolution(loanId, scanned.data.id);
+          openDevolution(loanId);
+          pendingDevolutionStudentQr = code;
           pendingDevolutionQr = exemplarQr;
           Utils.el("dev-qr-status").textContent = "Carteirinha e exemplar confirmados. Confira os dados antes de concluir.";
           Utils.el("dev-confirm-btn").disabled = false;
@@ -1733,6 +1797,7 @@ async function openLoanScanner() {
 function selectLoanStudent(studentId) {
   const student = Store.studentById(studentId);
   if (!student) return;
+  pendingLoan.studentQr = null;
   scannedLoanStudentId = studentId;
   const studentInput = Utils.el("student-input");
   if (studentInput) studentInput.value = student.card||student.carteirinha||student.id||"";

@@ -81,6 +81,14 @@ Os cartões gerados pela rota [`book_card()`](backend/scanner/routes.py) têm um
 
 Na interface, [`showEntityQR()` e `printCard()`](frontend/assets/js/pages/books.js) encaminham o usuário para a geração e impressão dos cartões. Para livros com vários exemplares, a interface usa os cartões individuais.
 
+qrcode
+Pillow
+NumPy
+OpenCV
+PyZbar
+jsQR
+BarcodeDetector
+
 ## 6. Bibliotecas e ferramentas utilizadas
 
 ### No backend

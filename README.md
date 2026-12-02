@@ -9,6 +9,56 @@ com relatórios, exportação CSV e leitura/geração de QR Codes.
 - Frontend: HTML, CSS e JavaScript.
 - Testes: pytest no backend e `node --test` no frontend.
 
+## Fluxo de emissão de carteirinhas
+
+O diagrama representa o processo completo de emissão, incluindo etapas
+operacionais de validação documental e impressão física em PVC. No sistema
+atual, o cadastro e a geração do QR Code são feitos pela aplicação; a
+validação de documentos/foto e a produção e entrega de cartões físicos não
+estão automatizadas.
+
+```mermaid
+graph TD
+    subgraph FU["Frontend / Usuário"]
+        U["Usuário solicita a carteirinha"]
+        UP["Preenche os dados e envia a foto/documentos"]
+        COR["Corrige os dados ou documentos recusados"]
+        U --> UP
+    end
+
+    subgraph BV["Backend / Validação"]
+        REC["Backend recebe a solicitação"]
+        VAL["Valida os dados e documentos"]
+        OK{"Documentos aprovados?"}
+        GER["Gera o identificador do aluno e o QR Code"]
+        REC --> VAL --> OK
+        OK -->|Sim| GER
+    end
+
+    subgraph PE["Produção / Entrega"]
+        PVC["Produz e imprime a carteirinha física em PVC"]
+        DIG["Disponibiliza a versão digital com QR Code"]
+        ENT["Entrega o cartão físico e/ou disponibiliza a versão digital"]
+        PVC --> ENT
+        DIG --> ENT
+    end
+
+    UP --> REC
+    OK -->|Não: retorna para correção| COR
+    COR --> UP
+    GER --> PVC
+    GER --> DIG
+
+    classDef user fill:#eaf2f8,stroke:#8daac4,color:#243746
+    classDef backend fill:#edf5ee,stroke:#91b59a,color:#263b2b
+    classDef decision fill:#fff5df,stroke:#d2b36c,color:#493d20
+    classDef production fill:#f2eef8,stroke:#ad9bc5,color:#362d45
+    class U,UP,COR user
+    class REC,VAL,GER backend
+    class OK decision
+    class PVC,DIG,ENT production
+```
+
 ## Requisitos
 
 - Python 3.11 ou superior.

@@ -68,6 +68,11 @@ def _call_return(monkeypatch, payload, trusted_self_service=False, update_confli
 
     monkeypatch.setattr(loans_module, "get_client", lambda: client)
     monkeypatch.setattr(loans_module, "sb_exec", fake_sb_exec)
+    monkeypatch.setattr(
+        loans_module,
+        "_find_student_by_ref",
+        lambda _sb, ref: {"id": "student-1"} if ref == "CARD-1" else ({"id": "student-2"} if ref == "CARD-2" else None),
+    )
     with app.test_request_context("/api/loans/loan-1/return", method="POST", json=payload):
         result = loans_module.return_loan("loan-1", trusted_self_service=trusted_self_service)
     response, status = result if isinstance(result, tuple) else (result, 200)
@@ -75,15 +80,37 @@ def _call_return(monkeypatch, payload, trusted_self_service=False, update_confli
 
 
 def test_return_requires_exemplar_qr(monkeypatch):
-    result, status, loan = _call_return(monkeypatch, {})
+    result, status, loan = _call_return(monkeypatch, {"student_qr": "CARD-1"})
 
     assert status == 400
     assert "QR" in result["error"]
     assert loan["devolvido_em"] is None
 
 
+def test_return_requires_student_card(monkeypatch):
+    result, status, loan = _call_return(monkeypatch, {"exemplar_qr": "EXEMPLAR-book-1-EX-002-uuid"})
+
+    assert status == 400
+    assert "carteirinha" in result["error"]
+    assert loan["devolvido_em"] is None
+
+
+def test_return_rejects_another_students_card(monkeypatch):
+    result, status, loan = _call_return(
+        monkeypatch,
+        {"student_qr": "CARD-2", "exemplar_qr": "EXEMPLAR-book-1-EX-002-uuid"},
+    )
+
+    assert status == 403
+    assert "não corresponde" in result["error"]
+    assert loan["devolvido_em"] is None
+
+
 def test_return_rejects_qr_for_another_exemplar(monkeypatch):
-    result, status, loan = _call_return(monkeypatch, {"exemplar_qr": "EXEMPLAR-book-1-EX-001-uuid"})
+    result, status, loan = _call_return(monkeypatch, {
+        "student_qr": "CARD-1",
+        "exemplar_qr": "EXEMPLAR-book-1-EX-001-uuid",
+    })
 
     assert status == 403
     assert "não corresponde" in result["error"]
@@ -91,7 +118,10 @@ def test_return_rejects_qr_for_another_exemplar(monkeypatch):
 
 
 def test_return_rejects_same_exemplar_number_from_another_book(monkeypatch):
-    result, status, loan = _call_return(monkeypatch, {"exemplar_qr": "EXEMPLAR-book-2-EX-002-uuid"})
+    result, status, loan = _call_return(monkeypatch, {
+        "student_qr": "CARD-1",
+        "exemplar_qr": "EXEMPLAR-book-2-EX-002-uuid",
+    })
 
     assert status == 403
     assert "não corresponde" in result["error"]
@@ -99,7 +129,10 @@ def test_return_rejects_same_exemplar_number_from_another_book(monkeypatch):
 
 
 def test_return_accepts_matching_exemplar_qr(monkeypatch):
-    result, status, loan = _call_return(monkeypatch, {"exemplar_qr": "EXEMPLAR-book-1-EX-002-uuid"})
+    result, status, loan = _call_return(monkeypatch, {
+        "student_qr": "CARD-1",
+        "exemplar_qr": "EXEMPLAR-book-1-EX-002-uuid",
+    })
 
     assert status == 200
     assert result["devolvido_em"]
@@ -109,7 +142,7 @@ def test_return_accepts_matching_exemplar_qr(monkeypatch):
 def test_return_conflicts_if_loan_changes_before_atomic_update(monkeypatch):
     result, status, loan = _call_return(
         monkeypatch,
-        {"exemplar_qr": "EXEMPLAR-book-1-EX-002-uuid"},
+        {"student_qr": "CARD-1", "exemplar_qr": "EXEMPLAR-book-1-EX-002-uuid"},
         update_conflict=True,
     )
 
@@ -127,7 +160,10 @@ def test_return_accepts_authenticated_self_service_without_qr(monkeypatch):
 
 
 def test_return_accepts_same_copy_code_with_legacy_identifier(monkeypatch):
-    result, status, loan = _call_return(monkeypatch, {"exemplar_qr": "EXEMPLAR-book-1-EX-002-reprinted-card"})
+    result, status, loan = _call_return(monkeypatch, {
+        "student_qr": "CARD-1",
+        "exemplar_qr": "EXEMPLAR-book-1-EX-002-reprinted-card",
+    })
 
     assert status == 200
     assert result["devolvido_em"]
@@ -135,7 +171,10 @@ def test_return_accepts_same_copy_code_with_legacy_identifier(monkeypatch):
 
 
 def test_return_accepts_raw_exemplar_id_from_legacy_card(monkeypatch):
-    result, status, loan = _call_return(monkeypatch, {"exemplar_qr": "book-1-EX-002-uuid"})
+    result, status, loan = _call_return(monkeypatch, {
+        "student_qr": "CARD-1",
+        "exemplar_qr": "book-1-EX-002-uuid",
+    })
 
     assert status == 200
     assert result["devolvido_em"]
@@ -176,6 +215,11 @@ def _call_renew(monkeypatch, payload, trusted_self_service=False, update_conflic
 
     monkeypatch.setattr(loans_module, "get_client", lambda: client)
     monkeypatch.setattr(loans_module, "sb_exec", fake_sb_exec)
+    monkeypatch.setattr(
+        loans_module,
+        "_find_student_by_ref",
+        lambda _sb, ref: {"id": "student-1"} if ref == "CARD-1" else ({"id": "student-2"} if ref == "CARD-2" else None),
+    )
     monkeypatch.setattr(controle_module, "get_self_service_settings", lambda: {"renewal_days": 7})
     with app.test_request_context("/api/loans/loan-1/renew", method="POST", json=payload):
         result = loans_module.renew_loan("loan-1", trusted_self_service=trusted_self_service)
@@ -184,15 +228,37 @@ def _call_renew(monkeypatch, payload, trusted_self_service=False, update_conflic
 
 
 def test_renew_requires_exemplar_qr(monkeypatch):
-    result, status, loan = _call_renew(monkeypatch, {})
+    result, status, loan = _call_renew(monkeypatch, {"student_qr": "CARD-1"})
 
     assert status == 400
     assert "QR" in result["error"]
     assert loan["renovacoes"] == 0
 
 
+def test_renew_requires_student_card(monkeypatch):
+    result, status, loan = _call_renew(monkeypatch, {"exemplar_qr": "EXEMPLAR-book-1-EX-002-uuid"})
+
+    assert status == 400
+    assert "carteirinha" in result["error"]
+    assert loan["renovacoes"] == 0
+
+
+def test_renew_rejects_another_students_card(monkeypatch):
+    result, status, loan = _call_renew(
+        monkeypatch,
+        {"student_qr": "CARD-2", "exemplar_qr": "EXEMPLAR-book-1-EX-002-uuid"},
+    )
+
+    assert status == 403
+    assert "não corresponde" in result["error"]
+    assert loan["renovacoes"] == 0
+
+
 def test_renew_rejects_qr_for_another_exemplar(monkeypatch):
-    result, status, loan = _call_renew(monkeypatch, {"exemplar_qr": "EXEMPLAR-book-1-EX-001-uuid"})
+    result, status, loan = _call_renew(monkeypatch, {
+        "student_qr": "CARD-1",
+        "exemplar_qr": "EXEMPLAR-book-1-EX-001-uuid",
+    })
 
     assert status == 403
     assert "não corresponde" in result["error"]
@@ -200,7 +266,10 @@ def test_renew_rejects_qr_for_another_exemplar(monkeypatch):
 
 
 def test_renew_accepts_matching_exemplar_qr(monkeypatch):
-    result, status, loan = _call_renew(monkeypatch, {"exemplar_qr": "EXEMPLAR-book-1-EX-002-uuid"})
+    result, status, loan = _call_renew(monkeypatch, {
+        "student_qr": "CARD-1",
+        "exemplar_qr": "EXEMPLAR-book-1-EX-002-uuid",
+    })
 
     assert status == 200
     assert result["renovacoes"] == 1
@@ -210,7 +279,7 @@ def test_renew_accepts_matching_exemplar_qr(monkeypatch):
 def test_renew_conflicts_if_loan_changes_before_atomic_update(monkeypatch):
     result, status, loan = _call_renew(
         monkeypatch,
-        {"exemplar_qr": "EXEMPLAR-book-1-EX-002-uuid"},
+        {"student_qr": "CARD-1", "exemplar_qr": "EXEMPLAR-book-1-EX-002-uuid"},
         update_conflict=True,
     )
 
@@ -262,6 +331,7 @@ def test_create_loan_ignores_custom_days_for_librarian(monkeypatch):
     monkeypatch.setattr(loans_module, "get_client", lambda: fake_client)
     monkeypatch.setattr(loans_module, "read_json", lambda *_args, **_kwargs: [])
     monkeypatch.setattr(loans_module, "write_json", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(loans_module, "_find_student_by_ref", lambda _sb, ref: {"id": "student-1"} if ref == "CARD-1" else None)
     monkeypatch.setattr(controle_module, "get_self_service_settings", lambda: {"renewal_days": 9})
 
     def fake_sb_exec(query):
@@ -272,13 +342,14 @@ def test_create_loan_ignores_custom_days_for_librarian(monkeypatch):
     with app.test_request_context(
         "/api/loans/",
         method="POST",
-        json={"livro_id": "book-1", "aluno_id": "student-1", "dias": 30, "data_emprestimo": "2026-10-01"},
+        json={"livro_id": "book-1", "aluno_id": "student-1", "student_qr": "CARD-1", "dias": 30, "data_emprestimo": "2026-10-01"},
     ):
         session = __import__("flask").session
         session["access_scope"] = "staff_librarian"
         response = loans_module._create_loan_record({
             "livro_id": "book-1",
             "aluno_id": "student-1",
+            "student_qr": "CARD-1",
             "dias": 30,
             "data_emprestimo": "2026-10-01",
         })

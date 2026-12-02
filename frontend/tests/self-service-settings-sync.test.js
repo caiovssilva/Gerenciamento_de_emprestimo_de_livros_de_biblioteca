@@ -6,6 +6,7 @@ const vm = require('vm');
 const intervals = [];
 let visibilityHandler;
 let settingsRequests = 0;
+let historyRequests = 0;
 const context = {
   console,
   document: {
@@ -48,14 +49,17 @@ vm.runInContext(
 context.updateSelfServiceEntryButton = () => {};
 context.updateSelfServiceBorrowButton = () => {};
 context.updateLoanDaysControl = () => {};
+context.loadSelfServiceHistory = async () => { historyRequests += 1; };
 
 (async () => {
   context.setupSelfServiceSettingsSync();
   assert.strictEqual(intervals[0].delay, 30000);
   assert.strictEqual(typeof visibilityHandler, 'function');
 
+  vm.runInContext("currentUser = { role: 'self_service', accessToken: 'student-token' }", context);
   await intervals[0].callback();
-  assert.strictEqual(settingsRequests, 1, 'settings refresh runs even before a user logs in');
+  assert.strictEqual(settingsRequests, 1, 'settings refresh runs while the student session is active');
+  assert.strictEqual(historyRequests, 0, 'settings polling must not reload and redraw student history');
   assert.strictEqual(vm.runInContext('selfServiceSettings.enabled', context), true);
 
   context.document.hidden = true;
@@ -66,6 +70,7 @@ context.updateLoanDaysControl = () => {};
   visibilityHandler();
   await new Promise(resolve => setImmediate(resolve));
   assert.strictEqual(settingsRequests, 2, 'settings refresh immediately when the app becomes visible');
+  assert.strictEqual(historyRequests, 0, 'returning to the tab only refreshes settings, not history rows');
 
   context.setupCrossInstanceSync();
   assert.strictEqual(intervals[1].delay, 30000, 'shared data refreshes across instances every 30 seconds');

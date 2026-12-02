@@ -24,7 +24,7 @@ const appSource = fs.readFileSync(path.join(__dirname, '../assets/js/app.js'), '
 assert.match(appSource, /onError:\s*\(error\)\s*=>/);
 assert.match(appSource, /new EventSource\("\/api\/events"\)/);
 assert.match(appSource, /window\.location\.hostname\.endsWith\("\.app\.github\.dev"\)/);
-assert.match(appSource, /currentUser\?\.role === "self_service"\) await loadSelfServiceHistory\(\)/);
+assert.match(appSource, /payload\.resource === "loans"\) await loadSelfServiceHistory\(\)/);
 assert.match(appSource, /syncAll\(\{ force: true \}\)/);
 assert.match(appSource, /setupCrossInstanceSync\(\)/);
 assert.doesNotMatch(appSource, /await waitForDatabase/);

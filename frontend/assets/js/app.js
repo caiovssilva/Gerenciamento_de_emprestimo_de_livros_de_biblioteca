@@ -142,6 +142,7 @@ let _crossInstanceSyncTimer = null;
 let _crossInstanceSyncInFlight = false;
 let _selfServiceSettingsSyncTimer = null;
 let _selfServiceSettingsSyncInFlight = false;
+let _selfServiceHistoryRenderKey = null;
 let _networkListenersRegistered = false;
 
 function isBrowserOffline() {
@@ -546,7 +547,6 @@ function setupSelfServiceSettingsSync() {
     _selfServiceSettingsSyncInFlight = true;
     try {
       await loadSelfServiceSettings();
-      if (currentUser?.role === "self_service") await loadSelfServiceHistory();
     } finally {
       _selfServiceSettingsSyncInFlight = false;
     }
@@ -883,18 +883,43 @@ async function loadSelfServiceHistory() {
   const status = Utils.el("self-service-history-status");
   const rows = Utils.el("self-service-history-rows");
   if (!currentUser?.accessToken || !status || !rows) return;
-  status.textContent = "Carregando seu histórico...";
-  rows.innerHTML = "";
+  if (!selfServiceHistory.length && !rows.innerHTML) {
+    status.textContent = "Carregando seu histórico...";
+  }
   try {
     const result = await API.auth.selfServiceHistory(currentUser.accessToken);
     const student = result.student || {};
+    const history = result.history || [];
+    const renderKey = JSON.stringify({
+      student: [student.id, student.name || currentUser.name, student.class, student.card],
+      permissions: [
+        isOperationAllowedForCurrentUser("allow_renew"),
+        isOperationAllowedForCurrentUser("allow_return"),
+      ],
+      history: history.map((loan) => [
+        loan.loan_id,
+        loan.book_isbn,
+        loan.book_title,
+        loan.book_author,
+        loan.exemplar,
+        loan.loan_date,
+        loan.due_date,
+        loan.returned_at,
+      ]),
+    });
     currentUser.studentId = student.id || null;
-    selfServiceHistory = result.history || [];
+    selfServiceHistory = history;
     Utils.el("self-service-student-name").textContent = student.name || currentUser.name;
     Utils.el("self-service-student-class").textContent = student.class ? `Turma ${student.class}` : "";
     Utils.el("self-service-student-card").textContent = student.card ? `Carteirinha ${student.card}` : "Carteirinha não informada";
     status.textContent = "";
+    if (renderKey === _selfServiceHistoryRenderKey) {
+      _renderSelfServiceStudentHistory(student);
+      return;
+    }
+    _selfServiceHistoryRenderKey = renderKey;
     if (!selfServiceHistory.length) {
+      rows.innerHTML = "";
       status.textContent = "Nenhuma movimentação encontrada.";
       _renderSelfServiceStudentHistory(student);
       return;

@@ -4,6 +4,7 @@ const path = require('path');
 const vm = require('vm');
 
 const loginMarkup = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
+assert.match(loginMarkup, /id="database-wait-screen"[^>]*style="display:none;?"/);
 assert.match(loginMarkup, /id="self-service-student-card"/);
 assert.doesNotMatch(loginMarkup, /self-service-books-search|self-service-books-list|self-service-catalog/);
 assert.match(loginMarkup, /id="self-service-borrow-scan-btn"/);
@@ -68,6 +69,11 @@ navButtons[0].classList.add('active');
 
 const context = {
   console,
+  localStorage: {
+    values: new Map([['biblioteca-last-admin-page:admin', 'livros']]),
+    getItem(key) { return this.values.get(key) || null; },
+    setItem(key, value) { this.values.set(key, value); },
+  },
   document: {
     cookie: '',
     hidden: false,
@@ -105,6 +111,32 @@ vm.runInContext(
   fs.readFileSync(path.join(__dirname, '../assets/js/app.js'), 'utf8'),
   context,
 );
+
+assert.strictEqual(
+  context.getInitialPage({ role: 'admin', login: 'admin' }),
+  'livros',
+  'administrators should resume their last visited section',
+);
+assert.strictEqual(
+  context.getInitialPage({ role: 'librarian', login: 'staff' }),
+  'emprestimo',
+  'librarians should continue to start on loans',
+);
+vm.runInContext("currentUser = { role: 'admin', login: 'admin' }", context);
+context.saveLastAdminPage('relatorios');
+assert.strictEqual(
+  context.getInitialPage({ role: 'admin', login: 'admin' }),
+  'relatorios',
+  'the last section should be saved per administrator',
+);
+context.saveLastAdminPage('auto-historico');
+assert.strictEqual(
+  context.getInitialPage({ role: 'admin', login: 'admin' }),
+  'relatorios',
+  'self-service pages should not replace the administrator landing page',
+);
+context.saveLastAdminPage('livros');
+vm.runInContext('currentUser = null', context);
 
   context.Store = {
     books: () => [{

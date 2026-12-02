@@ -63,3 +63,30 @@ assert.match(priorityStudents, /student-late/);
 assert.match(priorityStudents, /student-today/);
 assert.match(priorityStudents, /student-soon/);
 assert.doesNotMatch(priorityStudents, /student-later/, 'students with no urgent or overdue loan should be hidden');
+
+const manyStudents = Array.from({ length: 500 }, (_, index) => ({
+  id: `student-${index}`,
+  nome: `Aluno ${index}`,
+}));
+const manyLoans = Array.from({ length: 2000 }, (_, index) => ({
+  id: `loan-${index}`,
+  livro_id: 'book',
+  aluno_id: `student-${index % manyStudents.length}`,
+  data_devolucao_prevista: '2026-12-20',
+}));
+let fullLoanArrayScans = 0;
+const originalFilter = manyLoans.filter;
+manyLoans.filter = function (...args) {
+  fullLoanArrayScans += 1;
+  return originalFilter.apply(this, args);
+};
+context.Store.loans = () => manyLoans;
+context.Store.books = () => [];
+context.Store.students = () => manyStudents;
+context.Store.activeLoans = () => manyLoans;
+context.Store.overdueLoans = () => [];
+context.renderDashboard();
+assert.ok(
+  fullLoanArrayScans <= 1,
+  'dashboard priority aggregation should not rescan all loans for every student',
+);

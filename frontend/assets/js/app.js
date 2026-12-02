@@ -422,7 +422,7 @@ async function _finishLogin(user, showRoleToast) {
     : `<span class="role-badge role-admin"><i class="ti ti-shield-check"></i>Administrador</span>`;
   _applyRolePermissions();
   _applyRolePermissions();
-  navigateTo(user.role === "librarian" ? "emprestimo" : "dashboard");
+  navigateTo(getInitialPage(user));
   await syncAll();
 
   if (showRoleToast) {
@@ -639,6 +639,7 @@ function setupNavigationBindings() {
       const page = btn.dataset.page;
       if (!page) return;
       navigateTo(page);
+      saveLastAdminPage(page);
       toggleMobileSidebar(false);
     });
   });
@@ -813,6 +814,34 @@ const PAGE_META = {
   controle:   { title:"Controle",         sub:"Permissões e regras de operação", action:"" },
   config:     { title:"Configurações",    sub:"Sistema e conexão", action:"" },
 };
+
+const LAST_ADMIN_PAGE_KEY_PREFIX = "biblioteca-last-admin-page:";
+
+function getInitialPage(user) {
+  if (user.role === "librarian") return "emprestimo";
+  if (user.role !== "admin") return "dashboard";
+
+  try {
+    const page = localStorage.getItem(`${LAST_ADMIN_PAGE_KEY_PREFIX}${user.login}`);
+    return page && page !== "auto-historico" && Object.prototype.hasOwnProperty.call(PAGE_META, page)
+      ? page
+      : "dashboard";
+  } catch (error) {
+    console.warn("Não foi possível restaurar a última seção:", error);
+    return "dashboard";
+  }
+}
+
+function saveLastAdminPage(page) {
+  if (currentUser?.role !== "admin" || page === "auto-historico" ||
+      !Object.prototype.hasOwnProperty.call(PAGE_META, page)) return;
+
+  try {
+    localStorage.setItem(`${LAST_ADMIN_PAGE_KEY_PREFIX}${currentUser.login}`, page);
+  } catch (error) {
+    console.warn("Não foi possível salvar a última seção:", error);
+  }
+}
 
 function navigateTo(page) {
   if (currentUser?.role === "self_service") page = "auto-historico";
@@ -1988,7 +2017,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
       _applyRolePermissions();
       scheduleSessionTimeout();
-      navigateTo(currentUser.role === "librarian" ? "emprestimo" : "dashboard");
+      navigateTo(getInitialPage(currentUser));
       syncAll();
     }
   }

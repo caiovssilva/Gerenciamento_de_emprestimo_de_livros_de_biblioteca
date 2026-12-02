@@ -83,6 +83,9 @@ function renderDashboard() {
   const pendingReturns = active.filter((loan) => Utils.daysLeft(loan.data_devolucao_prevista) <= 2);
   const overdue= Store.overdueLoans();
   const total  = books.reduce((a,b)=>a+(b.exemplares||b.copies||1),0);
+  const booksById = new Map(books.map((book) => [book.id, book]));
+  const studentsById = new Map(studs.map((student) => [student.id, student]));
+  const roomsById = new Map(rooms.map((room) => [room.id, room]));
 
   Utils.el("metrics-row").innerHTML = `
     <div class="metric-card"><div class="metric-label">Total de exemplares</div><div class="metric-val c-blue">${total}</div></div>
@@ -90,17 +93,26 @@ function renderDashboard() {
     <div class="metric-card"><div class="metric-label">Alunos cadastrados</div><div class="metric-val c-green">${studs.length}</div></div>
     <div class="metric-card"><div class="metric-label">Atrasados</div><div class="metric-val c-red">${overdue.length}</div></div>`;
 
-  const priorityStudents = studs
-    .map((student) => {
-      const studentLoans = loans.filter((loan) => loan.aluno_id === student.id && !loan.devolvido_em);
-      const overdueLoans = studentLoans.filter((loan) => Utils.daysLeft(loan.data_devolucao_prevista) < 0);
-      const urgentLoans = studentLoans.filter((loan) => Utils.daysLeft(loan.data_devolucao_prevista) >= 0 && Utils.daysLeft(loan.data_devolucao_prevista) <= 2);
-      return { student, studentLoans, overdueLoans, urgentLoans };
-    })
-    .filter((item) => item.overdueLoans.length || item.urgentLoans.length)
+  const priorityStudentsById = new Map();
+  for (const loan of active) {
+    const daysLeft = Utils.daysLeft(loan.data_devolucao_prevista);
+    if (Number.isNaN(daysLeft) || daysLeft > 2) continue;
+
+    const student = studentsById.get(loan.aluno_id);
+    if (!student) continue;
+    let priority = priorityStudentsById.get(student.id);
+    if (!priority) {
+      priority = { student, overdueCount: 0, urgentCount: 0 };
+      priorityStudentsById.set(student.id, priority);
+    }
+    if (daysLeft < 0) priority.overdueCount += 1;
+    else priority.urgentCount += 1;
+  }
+
+  const priorityStudents = [...priorityStudentsById.values()]
     .sort((a, b) => {
-      if (b.overdueLoans.length !== a.overdueLoans.length) return b.overdueLoans.length - a.overdueLoans.length;
-      if (b.urgentLoans.length !== a.urgentLoans.length) return b.urgentLoans.length - a.urgentLoans.length;
+      if (b.overdueCount !== a.overdueCount) return b.overdueCount - a.overdueCount;
+      if (b.urgentCount !== a.urgentCount) return b.urgentCount - a.urgentCount;
       return (a.student.nome || a.student.name || "").localeCompare(b.student.nome || b.student.name || "");
     })
     .slice(0, 6);
@@ -108,8 +120,8 @@ function renderDashboard() {
   const priorityPanel = Utils.el("dashboard-priority-students");
   if (priorityPanel) {
     priorityPanel.innerHTML = priorityStudents.length
-      ? `<div class="card" style="margin-bottom:1rem;"><div class="card-header"><h2><i class="ti ti-user-check" style="vertical-align:-2px;margin-right:6px;color:var(--amber);"></i>Alunos com atenção</h2></div><div class="card-body">${priorityStudents.map(({ student, overdueLoans, urgentLoans }) => {
-          const badge = overdueLoans.length ? `<span class="badge badge-red">${overdueLoans.length} atrasado(s)</span>` : `<span class="badge badge-amber">Vence em até 2 dias</span>`;
+      ? `<div class="card" style="margin-bottom:1rem;"><div class="card-header"><h2><i class="ti ti-user-check" style="vertical-align:-2px;margin-right:6px;color:var(--amber);"></i>Alunos com atenção</h2></div><div class="card-body">${priorityStudents.map(({ student, overdueCount }) => {
+          const badge = overdueCount ? `<span class="badge badge-red">${overdueCount} atrasado(s)</span>` : `<span class="badge badge-amber">Vence em até 2 dias</span>`;
           return `<button class="btn" style="display:block;width:100%;text-align:left;margin-bottom:0.5rem;" onclick="showStudentHistory('${student.id}')"><strong>${student.nome || student.name}</strong><div style="font-size:0.85rem;color:var(--muted);margin-top:0.2rem;">${badge}</div></button>`;
         }).join("")}</div></div>`
       : `<div class="card" style="margin-bottom:1rem;"><div class="card-header"><h2><i class="ti ti-user-check" style="vertical-align:-2px;margin-right:6px;color:var(--green);"></i>Alunos com atenção</h2></div><div class="card-body"><div class="empty-state"><i class="ti ti-mood-happy"></i><p>Nenhum aluno com devolução atrasada ou próxima do prazo.</p></div></div></div>`;
@@ -123,9 +135,9 @@ function renderDashboard() {
 
   const sorted = [...pendingReturns].sort((a,b)=>a.data_devolucao_prevista.localeCompare(b.data_devolucao_prevista));
   tbody.innerHTML = sorted.map(l=>{
-    const b  = books.find(x=>x.id===l.livro_id);
-    const s  = studs.find(x=>x.id===l.aluno_id);
-    const room = rooms.find(r=>r.id===s?.sala_id);
+    const b  = booksById.get(l.livro_id);
+    const s  = studentsById.get(l.aluno_id);
+    const room = roomsById.get(s?.sala_id);
     const dl = Utils.daysLeft(l.data_devolucao_prevista);
     const bc = dl<0?"badge-red":dl<=2?"badge-amber":"badge-green";
     const bt = dl<0?`Atrasado ${Math.abs(dl)}d`:dl===0?"Vence hoje":`${dl}d restantes`;
